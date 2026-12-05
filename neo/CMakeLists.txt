@@ -40,6 +40,31 @@ endif()
 # dependencies
 # ---------------------------------------------------------------------------
 
+if(APPLE)
+    execute_process(
+        COMMAND brew --prefix openal-soft
+        OUTPUT_VARIABLE HOMEBREW_OPENAL_PREFIX
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+
+    if(HOMEBREW_OPENAL_PREFIX)
+        # Create a build-local "OpenAL" directory symlinked to openal-soft's "AL" folder
+        file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/openal_shim")
+        file(CREATE_LINK
+            "${HOMEBREW_OPENAL_PREFIX}/include/AL"
+            "${CMAKE_BINARY_DIR}/openal_shim/OpenAL"
+            SYMBOLIC
+        )
+
+        # Add both the shim (for <OpenAL/...>) and standard include (for <AL/...>)
+        include_directories(BEFORE
+            "${CMAKE_BINARY_DIR}/openal_shim"
+            "${HOMEBREW_OPENAL_PREFIX}/include"
+        )
+    endif()
+endif()
+
 find_package(OpenAL REQUIRED)
 include_directories(${OPENAL_INCLUDE_DIR})
 
@@ -321,6 +346,7 @@ set(src_renderer
 	renderer_pt/pt_benchmark.cpp
 	renderer_pt/pt_capture_report.cpp
 	renderer_pt/pt_gpu_telemetry.cpp
+	renderer_pt/pt_live_telemetry.cpp
 )
 
 always_optimize_sourcefile(renderer/stblib_impls.c)
@@ -359,6 +385,7 @@ set(src_pt_opencl_program
 	renderer_pt/opencl/pt_cl_denoising.cl
 	renderer_pt/opencl/pt_cl_postprocess.cl
 	renderer_pt/opencl/pt_cl_lbvh.cl
+	renderer_pt/opencl/pt_cl_memory.cl
 )
 set(src_pt_opencl_launch "")
 set(src_pt_opencl "")
@@ -763,7 +790,16 @@ function(add_engine_binary name pathtraced physical)
 	endif()
 	# GPU telemetry (pt_gpu_telemetry.cpp) loads NVML / pdh / dxgi at runtime
 	target_link_libraries(${name} ${CMAKE_DL_LIBS})
+	if(APPLE)
+		target_link_libraries(${name} "-framework IOKit" "-framework CoreFoundation")
+	endif()
 endfunction()
+
+if(APPLE)
+	# Sensor input must reject NaN/Inf despite the renderer's finite-math optimization.
+	set_source_files_properties(renderer_pt/pt_gpu_telemetry.cpp
+		PROPERTIES COMPILE_OPTIONS "-fno-finite-math-only")
+endif()
 
 if(LEGACY)
 	add_engine_binary(d3ptmark-le ${PT_HAVE_BACKEND} FALSE)
@@ -793,6 +829,9 @@ target_link_libraries(d3xp idlib)
 
 if(TESTS)
 	enable_testing()
+
+	add_executable(snd_openal_source_test sound/tests/snd_openal_source_test.cpp)
+	add_test(NAME snd_openal_source_test COMMAND snd_openal_source_test)
 
 	set(pt_test_defines "")
 	if(PATHTRACED)
@@ -834,9 +873,13 @@ if(TESTS)
 
 	pt_cpu_test(pt_capture_report_test)
 
-	# provider matching and the Linux sysfs provider against a fake /sys tree
-	add_executable(pt_gpu_telemetry_test renderer_pt/tests/pt_gpu_telemetry_test.cpp renderer_pt/pt_gpu_telemetry.cpp)
-	target_link_libraries(pt_gpu_telemetry_test idlib ${CMAKE_DL_LIBS})
+	# provider matching, fake Linux sensors and macOS sensor validation
+	add_executable(pt_gpu_telemetry_test renderer_pt/tests/pt_gpu_telemetry_test.cpp renderer_pt/pt_gpu_telemetry.cpp renderer_pt/pt_live_telemetry.cpp)
+	target_link_libraries(pt_gpu_telemetry_test idlib ${CMAKE_DL_LIBS} ${SDL2_LIBRARY})
+	if(APPLE)
+		target_link_libraries(pt_gpu_telemetry_test "-framework IOKit" "-framework CoreFoundation")
+		target_compile_options(pt_gpu_telemetry_test PRIVATE -fno-finite-math-only)
+	endif()
 	add_test(NAME pt_gpu_telemetry_test COMMAND pt_gpu_telemetry_test)
 	pt_cpu_test(pt_benchmark_test)
 	pt_cpu_test(pt_material_cache_test)

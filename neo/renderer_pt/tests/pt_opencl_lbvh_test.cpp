@@ -114,6 +114,40 @@ static float Random() {
 
 /*
 ========================
+CheckFill
+========================
+*/
+static void CheckFill() {
+	for ( size_t bytes : { 0, 1, 4, 15, 16, 17, 255, 256, 257, 4097, 1048579 } ) {
+		cl_mem buffer = Allocate<byte>( bytes + 32 );
+		std::vector<byte> actual( bytes + 32 );
+		for ( byte value : { 0xff, 0x00, 0x5a } ) {
+			std::fill( actual.begin(), actual.end(), 0xa5 );
+			Upload( buffer, actual.data(), actual.size() );
+			idList<cl_event> events;
+			clTest.program.events = &events;
+			CL_CHECK( PT_CL_Fill( clTest.program, clTest.queue, buffer, value, bytes ) );
+			clTest.program.events = NULL;
+			if ( events.Num() != ( bytes > 0 ? 1 : 0 ) ) Fail( "fill records one event per command", (int)bytes );
+			Download( actual.data(), buffer, actual.size() );
+			for ( int i = 0; i < events.Num(); i++ ) {
+				if ( !events[i] ) Fail( "fill event is valid", i );
+				CL_CHECK( clReleaseEvent( events[i] ) );
+			}
+			for ( size_t i = 0; i < actual.size(); i++ ) {
+				if ( actual[i] != ( i < bytes ? value : 0xa5 ) ) {
+					std::fprintf( stderr, "fill %zu bytes with 0x%02x: byte %zu is 0x%02x\n", bytes, value, i, actual[i] );
+					Fail( "buffer fill", (int)i );
+				}
+			}
+		}
+		Free( buffer );
+	}
+	std::puts( "  buffer fills and guard bytes: ok" );
+}
+
+/*
+========================
 CheckScene
 ========================
 */
@@ -154,8 +188,10 @@ static void CheckScene( int n, bool clustered ) {
 
 	std::vector<ptBVHNode_t> bvh( nodes );
 	std::vector<int> indices( n );
+	std::vector<int> parents( nodes );
 	Download( bvh.data(), d_nodes, nodes * sizeof( ptBVHNode_t ) );
 	Download( indices.data(), d_indices, n * sizeof( int ) );
+	Download( parents.data(), d_parents, nodes * sizeof( int ) );
 
 	if ( n > 1 ) {
 		// host reference: same codes, std::stable_sort == CUB SortPairs
@@ -185,6 +221,29 @@ static void CheckScene( int n, bool clustered ) {
 			int left, right;
 			HostRadixNode( sortedCodes, i, left, right );
 			if ( bvh[i].leftChild != left || bvh[i].rightChild != right ) Fail( "radix tree topology matches host", i );
+			if ( parents[left] != i || parents[right] != i ) Fail( "child parent pointers match topology", i );
+		}
+		if ( parents[0] != -1 ) {
+			std::fprintf( stderr, "root parent: %d (0x%08x)\n", parents[0], (unsigned int)parents[0] );
+			Fail( "root has no parent", 0 );
+		}
+		for ( size_t i = 0; i < nodes; i++ ) {
+			int child = (int)i;
+			int parent = parents[child];
+			int escape = -1;
+			for ( size_t depth = 0; parent >= 0; depth++ ) {
+				if ( depth >= nodes || parent >= (int)nodes ) Fail( "parent walk terminates", (int)i );
+				if ( bvh[parent].leftChild == child ) {
+					escape = bvh[parent].rightChild;
+					break;
+				}
+				child = parent;
+				parent = parents[child];
+			}
+			if ( bvh[i].escapeIndex != escape ) {
+				std::fprintf( stderr, "node %zu: escape %d, expected %d\n", i, bvh[i].escapeIndex, escape );
+				Fail( "escape links match parent walk", (int)i );
+			}
 		}
 	}
 
@@ -230,8 +289,23 @@ main
 ========================
 */
 int main() {
+	const bool clockChecks[] = {
+		PT_CL_ProfilingClockScale( 150, 100, 200, 125, 3 ) == 125.0 / 3.0,
+		PT_CL_ProfilingClockScale( 15000, 100, 200, 125, 3 ) == 1.0,
+		PT_CL_ProfilingClockScale( 150, 200, 100, 125, 3 ) == 1.0,
+		PT_CL_ProfilingClockScale( 0, 0, 0, 125, 3 ) == 1.0,
+		PT_CL_ProfilingClockScale( 150, 100, 200, 0, 3 ) == 1.0,
+		PT_CL_ProfilingClockScale( 150, 100, 200, 125, 0 ) == 1.0,
+		fabs( PT_CL_ProfilingMilliseconds( 100, 24100, 125.0 / 3.0 ) - 1.0f ) < 1e-6f,
+		fabs( PT_CL_ProfilingMilliseconds( 100, 1000100, 1.0 ) - 1.0f ) < 1e-6f,
+		PT_CL_ProfilingMilliseconds( 200, 100, 1.0 ) == 0.0f
+	};
+	for ( int i = 0; i < (int)( sizeof( clockChecks ) / sizeof( clockChecks[0] ) ); i++ ) {
+		if ( !clockChecks[i] ) Fail( "profiling clock conversion", i );
+	}
 	const int init = PT_CL_TestInit( "OpenCL LBVH test", NULL );
 	if ( init ) return init;
+	CheckFill();
 	const int sizes[] = { 1, 2, 3, 255, 256, 257, 1000, 4097, 100000, 1000003 };
 	for ( int n : sizes ) CheckScene( n, false );
 	for ( int n : { 2, 513, 70000 } ) CheckScene( n, true );

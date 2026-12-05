@@ -13,12 +13,18 @@
 	the driver has no device-wide attribute (i915, xe)
 	d3dkmt	Windows, any WDDM 2.4+ GPU: D3DKMT adapter/node perf data plus the
 	"GPU Engine" / "GPU Adapter Memory" performance counters (PDH)
+	apple_iokit macOS Apple GPUs: optional driver-reported device utilization and
+	system-memory allocation counters (not GPU resident memory)
+	through the public, read-only IORegistry API
+	apple_powermetrics macOS opt-in external snapshot: estimated GPU power and
+	active hardware frequency; the engine never executes or elevates the collector
 
 	CPU provider (sampled alongside the GPU one):
 	linux	/proc/stat, hwmon (k10temp, zenpower, coretemp) or thermal zones,
 	powercap RAPL package energy (AMD and Intel)
 	windows	GetSystemTimes, "Thermal Zone Information" and "Energy Meter"
 	(RAPL package) performance counters
+	macos_cpu Mach host CPU ticks (system-wide utilization)
 
 	The device is matched by PCI address when the backend provides one, then by
 	name, then by being the only GPU of its PCI vendor. Sensors a provider does
@@ -32,6 +38,9 @@
 */
 
 #include "sys/platform.h"
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#endif
 #include "idlib/Str.h"
 
 // order matches the telemetry.csv sensor columns
@@ -49,6 +58,9 @@ enum ptGpuSensor_t {
 	PT_CPU_TEMPERATURE_C,			// package/die temperature (Linux), ACPI thermal zone (Windows)
 	PT_CPU_UTILIZATION_PCT,			// all logical CPUs
 	PT_CPU_POWER_W,					// RAPL package
+	PT_GPU_SYSTEM_MEMORY_ALLOCATED_BYTES,	// Apple driver accounting, not residency/VRAM
+	PT_GPU_SYSTEM_MEMORY_IN_USE_BYTES,
+	PT_GPU_SYSTEM_MEMORY_DRIVER_IN_USE_BYTES,
 	PT_GPU_SENSOR_COUNT
 };
 
@@ -81,6 +93,8 @@ public:
 	const idStr &			Unavailable() const { return unavailable; }
 	virtual const char *	Source() const = 0;
 	virtual bool			Offers( ptGpuSensor_t sensor ) const = 0;
+	// Optional per-column source/semantics for report metadata.
+	virtual const char *	Provenance( ptGpuSensor_t sensor ) const { return ""; }
 	// called from the telemetry thread at about 1 Hz; rates (power from energy
 	// counters, utilization from performance counters) are blank on the first call
 	virtual void			Sample( ptGpuTelemetrySample_t &sample ) = 0;
@@ -92,7 +106,8 @@ protected:
 
 // tries every provider compiled for this platform; on failure returns NULL and
 // describes why each provider declined in failure
-idGpuTelemetry *			PT_GPU_OpenTelemetry( const ptGpuTelemetryTarget_t &target, idStr &failure );
+idGpuTelemetry *			PT_GPU_OpenTelemetry( const ptGpuTelemetryTarget_t &target, idStr &failure,
+								const char *applePowerSnapshot = "" );
 
 // Linux sysfs provider rooted at sysRoot ("/sys"); DRM fdinfo is read from
 // procSelf ("/proc/self"). Exposed for tests; NULL elsewhere
@@ -110,8 +125,21 @@ idGpuTelemetry *			PT_CPU_OpenLinuxTelemetry( const char *sysRoot, const char *p
 bool						PT_GPU_ParsePciBusId( const char *text, unsigned int &domain, unsigned int &bus,
 								unsigned int &device, unsigned int &function );
 
-// PCI vendor guessed from a device/vendor name (NVIDIA, AMD/Radeon, Intel), 0 if unknown
+// PCI vendor guessed from a device/vendor name (NVIDIA, AMD/Radeon, Intel, Apple), 0 if unknown
 unsigned int				PT_GPU_VendorFromName( const char *name );
+
+#ifdef __APPLE__
+// External opt-in collector protocol; never executes a command or elevates the engine.
+bool						PT_GPU_ParseApplePowerSnapshot( const char *text, double now, ptGpuTelemetrySample_t &sample, idStr &failure );
+bool						PT_GPU_ReadApplePowerSnapshot( const char *path, ptGpuTelemetrySample_t &sample, idStr &failure );
+// Driver statistics are optional, not a stable sensor schema. Exposed for tests.
+bool						PT_GPU_ReadAppleUtilization( CFTypeRef statistics, double &utilization );
+bool						PT_GPU_ReadAppleStatistic( CFTypeRef statistics, ptGpuSensor_t sensor, double &value );
+const char *				PT_GPU_AppleStatisticKey( ptGpuSensor_t sensor );
+idStr						PT_GPU_AppleModelName( CFTypeRef model );
+// Mach HOST_CPU_LOAD_INFO order: user, system, idle, nice; handles 32-bit tick wrap.
+bool						PT_CPU_AppleUtilization( const unsigned int current[4], const unsigned int previous[4], double &utilization );
+#endif
 
 // comma separated names of the offered sensors
 idStr						PT_GPU_OfferedSensors( const idGpuTelemetry &telemetry );

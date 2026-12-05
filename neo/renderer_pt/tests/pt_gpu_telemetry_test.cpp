@@ -1,11 +1,13 @@
-// GPU telemetry: PCI/vendor parsing, the Linux sysfs provider (amdgpu, i915, xe,
-// DRM fdinfo) and the Linux CPU provider against fake /sys and /proc trees.
+// GPU telemetry: PCI/vendor parsing, fake Linux sysfs/DRM/CPU sensors, macOS
+// model/statistics validation, CPU tick arithmetic and live read-only providers.
 // NVML, D3DKMT and the Windows CPU provider need real systems and are not covered.
 // standard headers before idlib: idlib/Str.h redirects snprintf, which breaks MSVC's <cstdio>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <string>
+#include <ctime>
 
 #ifndef _WIN32
 #include <ftw.h>
@@ -14,6 +16,8 @@
 #endif
 
 #include "renderer_pt/pt_gpu_telemetry.h"
+#include "renderer_pt/pt_live_telemetry.h"
+#include "sys/sys_sdl.h"
 
 class idCommon;
 idCommon *common = NULL;	// idlib links against the engine global
@@ -30,6 +34,78 @@ Near
 ========================
 */
 static bool Near( double a, double b ) { return std::fabs( a - b ) <= 1e-6 * std::fmax( 1.0, std::fabs( b ) ); }
+
+static void TestLiveHistory() {
+	const idStr reasons = "cpu_temperature:CPU unavailable;cpu_power:CPU power unavailable;power:powermetrics privilege denied (sudo -n)";
+	CHECK( PT_TelemetrySensorReason( reasons, PT_GPU_TEMPERATURE_C ).IsEmpty() );
+	CHECK( PT_TelemetrySensorReason( reasons, PT_CPU_TEMPERATURE_C ) == "CPU unavailable" );
+	CHECK( PT_TelemetrySensorReason( reasons, PT_GPU_POWER_W ) == "powermetrics privilege denied (sudo -n)" );
+	CHECK( PT_TelemetrySensorReason( reasons, PT_CPU_POWER_W ) == "CPU power unavailable" );
+	CHECK( PT_TelemetrySensorReason( "", PT_GPU_UTILIZATION_PCT ).IsEmpty() );
+	ptTelemetryHistory_t history;
+	ptGpuTelemetrySample_t sample;
+	sample.Clear();
+	sample.Set( PT_GPU_UTILIZATION_PCT, 0 );
+	history.Add( 0, sample );
+	CHECK( history.count == 1 && history.sequence == 1 );
+	CHECK( history.Get( 0 ).sample.valid[PT_GPU_UTILIZATION_PCT] );
+	CHECK( history.Get( 0 ).sample.value[PT_GPU_UTILIZATION_PCT] == 0 );
+	CHECK( !history.Get( 0 ).sample.valid[PT_CPU_UTILIZATION_PCT] );
+	sample.Clear();
+	sample.Set( PT_CPU_UTILIZATION_PCT, 42 );
+	sample.Fail( PT_GPU_POWER_W, "privilege denied" );
+	history.Add( 1, sample );
+	CHECK( !history.Get( 1 ).sample.valid[PT_GPU_UTILIZATION_PCT] );
+	CHECK( !history.Get( 1 ).sample.valid[PT_GPU_POWER_W] );
+	CHECK( history.Get( 1 ).sample.valid[PT_CPU_UTILIZATION_PCT] );
+	CHECK( history.Get( 1 ).sample.errors.Find( "privilege denied" ) >= 0 );
+	// Each row retains its independent validity; missing values are never filled.
+	CHECK( !history.Get( 0 ).sample.valid[PT_GPU_TEMPERATURE_C] );
+	for ( int i = 2; i < 145; i++ ) history.Add( i * 1.1, sample );
+	CHECK( history.count == ptTelemetryHistory_t::CAPACITY && history.sequence == 145 );
+	CHECK( Near( history.Get( 0 ).seconds, 25 * 1.1 ) );
+	CHECK( Near( history.Get( history.count - 1 ).seconds, 144 * 1.1 ) );
+	history = ptTelemetryHistory_t();
+	CHECK( history.count == 0 && history.sequence == 0 && history.next == 0 );
+}
+
+#ifdef __APPLE__
+static void TestLiveWorker() {
+	CHECK( SDL_Init( SDL_INIT_TIMER ) == 0 );
+	idLiveTelemetry live;
+	ptGpuTelemetryTarget_t target;
+	target.name = "not a rendering GPU";
+	CHECK( live.Start( target, "" ) );
+	CHECK( live.Info().source == "macos_cpu" );
+	CHECK( live.Info().failure.Find( "gpu:" ) >= 0 );
+	ptTelemetryHistory_t history;
+	SDL_Delay( 1150 );
+	CHECK( live.Read( history ) );
+	CHECK( history.count >= 2 && history.count <= 3 );
+	CHECK( !history.Get( 0 ).sample.valid[PT_CPU_UTILIZATION_PCT] );
+	CHECK( history.Get( history.count - 1 ).sample.valid[PT_CPU_UTILIZATION_PCT] );
+	CHECK( history.Get( history.count - 1 ).seconds >= 1 );
+	live.Stop();
+	CHECK( !live.Read( history ) );
+	target.name.Clear();
+	target.vendorId = 0x106b;
+	// Unavailable privileged sensors must not prevent public GPU/CPU sampling.
+	CHECK( live.Start( target, "/nonexistent-d3ptmark-live-power-snapshot" ) );
+	history = ptTelemetryHistory_t();
+	SDL_Delay( 1150 );
+	CHECK( live.Read( history ) );
+	const auto &last = history.Get( history.count - 1 ).sample;
+	CHECK( last.valid[PT_CPU_UTILIZATION_PCT] );
+	CHECK( !last.valid[PT_GPU_TEMPERATURE_C] && !last.valid[PT_GPU_MEMORY_USED_BYTES] );
+	CHECK( !last.valid[PT_GPU_POWER_W] && !last.valid[PT_GPU_CORE_CLOCK_MHZ] );
+	if ( live.Info().offered[PT_GPU_UTILIZATION_PCT] ) {
+		CHECK( last.valid[PT_GPU_UTILIZATION_PCT] );
+		CHECK( last.errors.Find( "snapshot missing or unreadable" ) >= 0 );
+	}
+	live.Stop();
+	SDL_Quit();
+}
+#endif
 
 static void TestParsing() {
 	unsigned int domain = 99, bus = 99, device = 99, function = 99;
@@ -51,7 +127,228 @@ static void TestParsing() {
 	CHECK( PT_GPU_VendorFromName( "Intel(R) Arc(TM) A770 Graphics" ) == 0x8086 );
 	CHECK( PT_GPU_VendorFromName( "gfx1100" ) == 0 );
 	CHECK( PT_GPU_VendorFromName( "llvmpipe" ) == 0 );
+	CHECK( PT_GPU_VendorFromName( "Apple M3 Pro" ) == 0x106b );
+	CHECK( PT_GPU_VendorFromName( "APPLE M4" ) == 0x106b );
 }
+
+#ifdef __APPLE__
+static std::string ApplePowerFixture( const std::string &body, const char *status = "ok", const char *timestamp = "1000" ) {
+	return std::string( "D3PT_POWERMETRICS_V1\ntimestamp=" ) + timestamp + "\nstatus=" + status + "\n" + body + "\nD3PT_END\n";
+}
+
+static void TestApplePowerParsing() {
+	ptGpuTelemetrySample_t sample;
+	idStr failure;
+	const std::string body = "*** GPU usage ***\nGPU HW active frequency: 1398 MHz\nGPU Power: 1234 mW\nThermal pressure: Nominal";
+	sample.Clear();
+	CHECK( PT_GPU_ParseApplePowerSnapshot( ApplePowerFixture( body ).c_str(), 1001, sample, failure ) );
+	CHECK( failure.IsEmpty() && sample.errors.IsEmpty() );
+	CHECK( sample.valid[PT_GPU_POWER_W] && Near( sample.value[PT_GPU_POWER_W], 1.234 ) );
+	CHECK( sample.valid[PT_GPU_CORE_CLOCK_MHZ] && Near( sample.value[PT_GPU_CORE_CLOCK_MHZ], 1398 ) );
+	CHECK( !sample.valid[PT_GPU_TEMPERATURE_C] && !sample.valid[PT_GPU_UTILIZATION_PCT] );
+	sample.Clear();
+	CHECK( PT_GPU_ParseApplePowerSnapshot( ApplePowerFixture( "GPU Power: 0 mW\nGPU HW active frequency: 0 MHz" ).c_str(), 1000, sample, failure ) );
+	CHECK( sample.valid[PT_GPU_POWER_W] && sample.value[PT_GPU_POWER_W] == 0 );
+	CHECK( sample.valid[PT_GPU_CORE_CLOCK_MHZ] && sample.value[PT_GPU_CORE_CLOCK_MHZ] == 0 );
+	const char *invalid[] = { "NaN", "Inf", "-1", "1000001", "1e3", "12x", "", "0.0.1" };
+	for ( unsigned int i = 0; i < sizeof( invalid ) / sizeof( invalid[0] ); i++ ) {
+		sample.Clear();
+		CHECK( PT_GPU_ParseApplePowerSnapshot( ApplePowerFixture( std::string( "GPU Power: " ) + invalid[i] + " mW\nGPU HW active frequency: 100 MHz" ).c_str(), 1000, sample, failure ) );
+		CHECK( !sample.valid[PT_GPU_POWER_W] && sample.valid[PT_GPU_CORE_CLOCK_MHZ] && !sample.errors.IsEmpty() );
+	}
+	const char *badBodies[] = { "", "GPU Power: 1 W", "GPU Power: 1 mW\nGPU Power: 2 mW",
+		"CPU Power: 200 mW\nCombined Power (CPU + GPU + ANE): 1000 mW\nThermal pressure: Serious",
+		"GPU HW active frequency: 10001 MHz", "GPU requested frequency: 100 MHz" };
+	for ( unsigned int i = 0; i < sizeof( badBodies ) / sizeof( badBodies[0] ); i++ ) {
+		sample.Clear();
+		CHECK( PT_GPU_ParseApplePowerSnapshot( ApplePowerFixture( badBodies[i] ).c_str(), 1000, sample, failure ) );
+		CHECK( !sample.valid[PT_GPU_POWER_W] && !sample.valid[PT_GPU_CORE_CLOCK_MHZ] && !sample.valid[PT_GPU_TEMPERATURE_C] );
+		CHECK( !sample.errors.IsEmpty() );
+	}
+	const std::string badSnapshots[] = { "", "D3PT_POWERMETRICS_V1\ntimestamp=1000\nstatus=ok\nGPU Power: 1 mW",
+		ApplePowerFixture( body, "ok", "994" ), ApplePowerFixture( body, "ok", "1003" ),
+		ApplePowerFixture( body, "ok", "NaN" ), ApplePowerFixture( body, "failed" ),
+		ApplePowerFixture( body, "denied" ), ApplePowerFixture( body ) + "garbage\n",
+		std::string( 65537, 'X' ) };
+	for ( unsigned int i = 0; i < sizeof( badSnapshots ) / sizeof( badSnapshots[0] ); i++ ) {
+		sample.Clear();
+		CHECK( !PT_GPU_ParseApplePowerSnapshot( badSnapshots[i].c_str(), 1000, sample, failure ) );
+		CHECK( !failure.IsEmpty() && !sample.valid[PT_GPU_POWER_W] && !sample.valid[PT_GPU_CORE_CLOCK_MHZ] );
+	}
+	sample.Clear();
+	CHECK( !PT_GPU_ParseApplePowerSnapshot( ApplePowerFixture( body, "denied" ).c_str(), 1000, sample, failure ) );
+	CHECK( failure.Find( "privilege denied" ) >= 0 );
+}
+
+static void TestAppleStatistics() {
+	CHECK( PT_GPU_AppleModelName( NULL ).IsEmpty() );
+	CHECK( PT_GPU_AppleModelName( kCFBooleanTrue ).IsEmpty() );
+	CHECK( PT_GPU_AppleModelName( CFSTR( "Apple M3 Pro" ) ) == "Apple M3 Pro" );
+	const char model[] = "Apple M3 Pro";
+	CFDataRef data = CFDataCreate( kCFAllocatorDefault, (const UInt8 *)model, sizeof( model ) );
+	CHECK( PT_GPU_AppleModelName( data ) == model );
+	CFRelease( data );
+	data = CFDataCreate( kCFAllocatorDefault, (const UInt8 *)model, sizeof( model ) - 1 );
+	CHECK( PT_GPU_AppleModelName( data ) == model );
+	CFRelease( data );
+	const UInt8 malformed[] = { 'A', 0, 'B' };
+	data = CFDataCreate( kCFAllocatorDefault, malformed, sizeof( malformed ) );
+	CHECK( PT_GPU_AppleModelName( data ).IsEmpty() );
+	CFRelease( data );
+	double percent = -1.0;
+	CHECK( !PT_GPU_ReadAppleUtilization( NULL, percent ) );
+	CHECK( !PT_GPU_ReadAppleUtilization( CFSTR( "not a dictionary" ), percent ) );
+	CFMutableDictionaryRef statistics = CFDictionaryCreateMutable( kCFAllocatorDefault, 0,
+		&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks );
+	CHECK( !PT_GPU_ReadAppleUtilization( statistics, percent ) );
+	CFDictionarySetValue( statistics, CFSTR( "Device Utilization %" ), CFSTR( "99" ) );
+	CHECK( !PT_GPU_ReadAppleUtilization( statistics, percent ) );
+	CFDictionarySetValue( statistics, CFSTR( "Device Utilization %" ), kCFBooleanTrue );
+	CHECK( !PT_GPU_ReadAppleUtilization( statistics, percent ) );
+	const double values[] = { 0.0, 42.5, 100.0, -1.0, 100.1,
+		std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN() };
+	for ( unsigned int i = 0; i < sizeof( values ) / sizeof( values[0] ); i++ ) {
+		CFNumberRef number = CFNumberCreate( kCFAllocatorDefault, kCFNumberDoubleType, &values[i] );
+		CFDictionarySetValue( statistics, CFSTR( "Device Utilization %" ), number );
+		CFRelease( number );
+		const bool valid = PT_GPU_ReadAppleUtilization( statistics, percent );
+		CHECK( valid == ( i < 3 ) );
+		if ( valid ) CHECK( Near( percent, values[i] ) );
+	}
+	CFRelease( statistics );
+}
+
+static void TestAppleCpuTicks() {
+	const unsigned int previous[4] = { 100, 100, 700, 100 };
+	const unsigned int current[4] = { 250, 200, 800, 150 };
+	double percent = -1.0;
+	CHECK( PT_CPU_AppleUtilization( current, previous, percent ) && Near( percent, 75.0 ) );
+	CHECK( !PT_CPU_AppleUtilization( current, current, percent ) );
+	const unsigned int zero[4] = {};
+	const unsigned int idle[4] = { 0, 0, 100, 0 }, busy[4] = { 0, 0, 0, 100 };
+	CHECK( PT_CPU_AppleUtilization( idle, zero, percent ) && Near( percent, 0.0 ) );
+	CHECK( PT_CPU_AppleUtilization( busy, zero, percent ) && Near( percent, 100.0 ) );
+	const unsigned int beforeWrap[4] = { 0xfffffff0u, 10, 0xfffffff0u, 0 };
+	const unsigned int afterWrap[4] = { 16, 10, 16, 0 };
+	CHECK( PT_CPU_AppleUtilization( afterWrap, beforeWrap, percent ) && Near( percent, 50.0 ) );
+	const unsigned int large[4] = { 0x80000000u, 0x80000000u, 0x80000000u, 0x80000000u };
+	CHECK( PT_CPU_AppleUtilization( large, zero, percent ) && Near( percent, 75.0 ) );
+}
+
+static void TestAppleMemoryStatistics() {
+	CFMutableDictionaryRef statistics = CFDictionaryCreateMutable( kCFAllocatorDefault, 0,
+		&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks );
+	CHECK( !PT_GPU_AppleStatisticKey( PT_GPU_MEMORY_USED_BYTES )[0] );
+	double bytes = -1.0;
+	CHECK( !PT_GPU_ReadAppleStatistic( statistics, PT_GPU_MEMORY_USED_BYTES, bytes ) );
+	const double values[] = { 0.0, 732725248.0, 2967814144.0, 9007199254740991.0,
+		-1.0, 0.5, 9007199254740992.0, std::numeric_limits<double>::infinity(),
+		std::numeric_limits<double>::quiet_NaN() };
+	for ( int i = PT_GPU_SYSTEM_MEMORY_ALLOCATED_BYTES; i < PT_GPU_SENSOR_COUNT; i++ ) {
+		const ptGpuSensor_t sensor = (ptGpuSensor_t)i;
+		CFStringRef key = CFStringCreateWithCString( kCFAllocatorDefault,
+			PT_GPU_AppleStatisticKey( sensor ), kCFStringEncodingUTF8 );
+		CHECK( !PT_GPU_ReadAppleStatistic( NULL, sensor, bytes ) );
+		CHECK( !PT_GPU_ReadAppleStatistic( CFSTR( "not a dictionary" ), sensor, bytes ) );
+		CHECK( !PT_GPU_ReadAppleStatistic( statistics, sensor, bytes ) );
+		CFDictionarySetValue( statistics, key, CFSTR( "2967814144" ) );
+		CHECK( !PT_GPU_ReadAppleStatistic( statistics, sensor, bytes ) );
+		CFDictionarySetValue( statistics, key, kCFBooleanTrue );
+		CHECK( !PT_GPU_ReadAppleStatistic( statistics, sensor, bytes ) );
+		for ( unsigned int j = 0; j < sizeof( values ) / sizeof( values[0] ); j++ ) {
+			CFNumberRef number = CFNumberCreate( kCFAllocatorDefault, kCFNumberDoubleType, &values[j] );
+			CFDictionarySetValue( statistics, key, number );
+			CFRelease( number );
+			bytes = -1.0;
+			const bool valid = PT_GPU_ReadAppleStatistic( statistics, sensor, bytes );
+			CHECK( valid == ( j < 4 ) );
+			CHECK( valid ? bytes == values[j] : bytes == -1.0 );
+		}
+		const long long large = 2967814144LL;
+		CFNumberRef number = CFNumberCreate( kCFAllocatorDefault, kCFNumberLongLongType, &large );
+		CFDictionarySetValue( statistics, key, number );
+		CFRelease( number );
+		CHECK( PT_GPU_ReadAppleStatistic( statistics, sensor, bytes ) && bytes == (double)large );
+		CFRelease( key );
+	}
+	// Memory accounting must work even when utilization is absent.
+	CHECK( !PT_GPU_ReadAppleUtilization( statistics, bytes ) );
+	CFRelease( statistics );
+}
+
+static void TestMacOSRuntime() {
+	idStr failure;
+	idGpuTelemetry *cpu = PT_CPU_OpenTelemetry( failure );
+	CHECK( cpu != NULL && failure.IsEmpty() );
+	if ( cpu ) {
+		CHECK( PT_GPU_OfferedSensors( *cpu ) == "cpu_utilization" );
+		CHECK( cpu->Unavailable().Find( "cpu_temperature:" ) >= 0 );
+		CHECK( cpu->Unavailable().Find( "cpu_power:" ) >= 0 );
+		ptGpuTelemetrySample_t sample;
+		sample.Clear();
+		cpu->Sample( sample );
+		CHECK( !sample.valid[PT_CPU_UTILIZATION_PCT] && sample.errors.IsEmpty() );
+		// Mach may return a cached tick snapshot over a short idle interval.
+		for ( int i = 0; i < 20 && !sample.valid[PT_CPU_UTILIZATION_PCT]; i++ ) {
+			usleep( 100000 );
+			sample.Clear();
+			cpu->Sample( sample );
+			if ( !sample.errors.IsEmpty() ) break;
+		}
+		CHECK( sample.valid[PT_CPU_UTILIZATION_PCT] && sample.errors.IsEmpty() );
+		CHECK( sample.value[PT_CPU_UTILIZATION_PCT] >= 0 && sample.value[PT_CPU_UTILIZATION_PCT] <= 100 );
+		std::printf( "macos_cpu: %.3f%%\n", sample.value[PT_CPU_UTILIZATION_PCT] );
+		delete cpu;
+	}
+	ptGpuTelemetryTarget_t target;
+	target.vendorId = 0x106b;
+	idGpuTelemetry *gpu = PT_GPU_OpenTelemetry( target, failure );
+	if ( gpu ) {
+		CHECK( failure.IsEmpty() );
+		CHECK( !PT_GPU_OfferedSensors( *gpu ).IsEmpty() );
+		for ( int i = 0; i < PT_CPU_TEMPERATURE_C; i++ ) {
+			if ( i != PT_GPU_UTILIZATION_PCT ) CHECK( gpu->Unavailable().Find( ptGpuSensorNames[i] ) >= 0 );
+		}
+		ptGpuTelemetrySample_t sample;
+		sample.Clear();
+		gpu->Sample( sample );
+		for ( int i = 0; i < PT_GPU_SENSOR_COUNT; i++ ) {
+			const ptGpuSensor_t sensor = (ptGpuSensor_t)i;
+			if ( !gpu->Offers( sensor ) ) { CHECK( !sample.valid[i] ); continue; }
+			CHECK( sample.valid[i] || !sample.errors.IsEmpty() );
+			CHECK( gpu->Provenance( sensor )[0] );
+			if ( sample.valid[i] ) {
+				CHECK( sample.value[i] >= 0 );
+				std::printf( "apple_iokit %s: %.0f\n", ptGpuSensorColumns[i], sample.value[i] );
+				if ( i >= PT_GPU_SYSTEM_MEMORY_ALLOCATED_BYTES ) {
+					CHECK( std::floor( sample.value[i] ) == sample.value[i] );
+					CHECK( std::string( gpu->Provenance( sensor ) ).find( "not process usage, resident memory or dedicated VRAM" ) != std::string::npos );
+				}
+			}
+		}
+		CHECK( !sample.valid[PT_GPU_MEMORY_USED_BYTES] );
+		delete gpu;
+	} else {
+		CHECK( !failure.IsEmpty() );
+		std::printf( "apple_iokit unavailable: %s\n", failure.c_str() );
+	}
+	target.name = "Apple DefinitelyNotThisGPU";
+	gpu = PT_GPU_OpenTelemetry( target, failure );
+	CHECK( gpu == NULL && failure.Find( "no matching" ) >= 0 );
+	delete gpu;
+	target.name = "NVIDIA GeForce RTX 4090";
+	target.vendorId = 0x10de;
+	gpu = PT_GPU_OpenTelemetry( target, failure );
+	CHECK( gpu == NULL && failure.Find( "only Apple" ) >= 0 );
+	delete gpu;
+	target.name = "Apple";
+	target.vendorId = 0x106b;
+	target.pciBusId = "0000:01:00.0";
+	gpu = PT_GPU_OpenTelemetry( target, failure );
+	CHECK( gpu == NULL && !failure.IsEmpty() );
+	delete gpu;
+}
+#endif
 
 #ifndef _WIN32
 
@@ -81,6 +378,55 @@ static void WriteFile( const std::string &path, const std::string &text ) {
 	std::fputs( text.c_str(), file );
 	std::fclose( file );
 }
+
+#ifdef __APPLE__
+static void TestApplePowerFiles() {
+	char cwd[4096];
+	CHECK( getcwd( cwd, sizeof( cwd ) ) != NULL );
+	const std::string path = std::string( cwd ) + "/" + root + "/power";
+	ptGpuTelemetrySample_t sample;
+	idStr failure;
+	sample.Clear();
+	CHECK( !PT_GPU_ReadApplePowerSnapshot( path.c_str(), sample, failure ) );
+	CHECK( !PT_GPU_ReadApplePowerSnapshot( "relative", sample, failure ) );
+	const std::string timestamp = std::to_string( (long long)std::time( NULL ) );
+	WriteFile( path, ApplePowerFixture( "GPU Power: 5678 mW\nGPU HW active frequency: 987 MHz", "ok", timestamp.c_str() ) );
+	CHECK( chmod( path.c_str(), 0600 ) == 0 );
+	CHECK( PT_GPU_ReadApplePowerSnapshot( path.c_str(), sample, failure ) && failure.IsEmpty() );
+	CHECK( sample.valid[PT_GPU_POWER_W] && Near( sample.value[PT_GPU_POWER_W], 5.678 ) );
+	CHECK( chmod( path.c_str(), 0666 ) == 0 );
+	CHECK( !PT_GPU_ReadApplePowerSnapshot( path.c_str(), sample, failure ) );
+	CHECK( chmod( path.c_str(), 0600 ) == 0 );
+	const std::string link = path + "-link", fifo = path + "-fifo";
+	CHECK( symlink( path.c_str(), link.c_str() ) == 0 );
+	CHECK( !PT_GPU_ReadApplePowerSnapshot( link.c_str(), sample, failure ) );
+	CHECK( mkfifo( fifo.c_str(), 0600 ) == 0 );
+	CHECK( !PT_GPU_ReadApplePowerSnapshot( fifo.c_str(), sample, failure ) );
+	WriteFile( path, std::string( 65537, 'X' ) );
+	CHECK( !PT_GPU_ReadApplePowerSnapshot( path.c_str(), sample, failure ) );
+	WriteFile( path, "D3PT_POWERMETRICS_V1\n" );
+	CHECK( !PT_GPU_ReadApplePowerSnapshot( path.c_str(), sample, failure ) );
+	WriteFile( path, ApplePowerFixture( "GPU Power: 1 mW", "ok", "1" ) );
+	CHECK( !PT_GPU_ReadApplePowerSnapshot( path.c_str(), sample, failure ) );
+	WriteFile( path, ApplePowerFixture( "", "denied", timestamp.c_str() ) );
+	idGpuTelemetry *gpu = NULL;
+	ptGpuTelemetryTarget_t target;
+	target.name = "Apple";
+	target.vendorId = 0x106b;
+	gpu = PT_GPU_OpenTelemetry( target, failure, path.c_str() );
+	if ( gpu ) {
+		CHECK( std::string( gpu->Source() ) == "apple_iokit+apple_powermetrics" );
+		CHECK( gpu->Offers( PT_GPU_POWER_W ) && gpu->Offers( PT_GPU_CORE_CLOCK_MHZ ) );
+		CHECK( !gpu->Offers( PT_GPU_TEMPERATURE_C ) );
+		CHECK( std::string( gpu->Provenance( PT_GPU_POWER_W ) ).find( "estimated" ) != std::string::npos );
+		sample.Clear();
+		gpu->Sample( sample );
+		CHECK( !sample.valid[PT_GPU_POWER_W] && !sample.valid[PT_GPU_CORE_CLOCK_MHZ] );
+		CHECK( sample.errors.Find( "privilege denied" ) >= 0 );
+		delete gpu;
+	}
+}
+#endif
 
 /*
 ========================
@@ -406,10 +752,23 @@ main
 */
 int main() {
 	TestParsing();
+	TestLiveHistory();
+#ifdef __APPLE__
+	TestAppleStatistics();
+	TestAppleMemoryStatistics();
+	TestAppleCpuTicks();
+	TestApplePowerParsing();
+	TestMacOSRuntime();
+	TestLiveWorker();
+#endif
 #ifndef _WIN32
-	char directory[] = "/tmp/pt_gpu_telemetry_XXXXXX";
-	if ( !mkdtemp( directory ) ) { std::perror( "mkdtemp" ); return 1; }
+	char directory[96];
+	idStr::snPrintf( directory, sizeof( directory ), "./pt_gpu_telemetry_test-%ld", (long)getpid() );
+	if ( mkdir( directory, 0700 ) != 0 ) { std::perror( "mkdir" ); return 1; }
 	root = directory;
+#ifdef __APPLE__
+	TestApplePowerFiles();
+#endif
 	TestAmdgpu();
 	TestI915ByVendor();
 	TestUnsupportedDriver();

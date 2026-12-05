@@ -13,6 +13,9 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef __APPLE__
+#include <mach/mach_time.h>
+#endif
 
 #include "renderer_pt/opencl/pt_opencl_device.h"
 #include "idlib/math/Math.h"
@@ -46,7 +49,8 @@ static const char *ptClKernelNames[PT_CL_KERNEL_COUNT] = {
 	"BuildEscapeLinksKernel",
 	"ComputeNodeBoundsKernel",
 	"InitSingleLeafKernel",
-	"PT_LayoutKernel"
+	"PT_LayoutKernel",
+	"PT_FillBuffer"
 };
 
 /*
@@ -260,6 +264,7 @@ cl_int PT_CL_CreateProgram( ptClProgram_t &prog, cl_context context, cl_device_i
 	memset( &prog, 0, sizeof( prog ) );
 	prog.context = context;
 	prog.device = device;
+	prog.profilingNanosecondsPerTick = 1.0;
 	prog.sortWorkGroup = PT_CL_SortWorkGroup( device );
 	const idStr options = PT_CL_BuildOptions( device );
 
@@ -420,7 +425,14 @@ PT_CL_Fill
 */
 cl_int PT_CL_Fill( ptClProgram_t &prog, cl_command_queue queue, cl_mem buffer, unsigned char value, size_t bytes ) {
 	if ( bytes == 0 ) return CL_SUCCESS;
+#ifndef __APPLE__
 	return clEnqueueFillBuffer( queue, buffer, &value, 1, 0, bytes, 0, NULL, PT_CL_NextEvent( prog ) );
+#else
+	const cl_ulong size = bytes;
+	const cl_int error = ptClArgs_t( prog.kernels[PT_CL_FILL] )( buffer )( value )( size ).error;
+	if ( error != CL_SUCCESS ) return error;
+	return PT_CL_Launch1D( prog, queue, PT_CL_FILL, ( bytes - 1 ) / 16 + 1, 0 );
+#endif
 }
 
 /*
@@ -450,8 +462,28 @@ cl_int PT_CL_CheckLayout( ptClProgram_t &prog, cl_command_queue queue, idStr &er
 	if ( status != CL_SUCCESS ) return status;
 	cl_int sizes[8] = {};
 	status = ptClArgs_t( prog.kernels[PT_CL_LAYOUT] )( buffer ).error;
-	if ( status == CL_SUCCESS ) status = PT_CL_Launch1D( prog, queue, PT_CL_LAYOUT, 1, 1 );
+	cl_event event = NULL;
+	const size_t one = 1;
+#ifdef __APPLE__
+	const cl_ulong hostBefore = mach_absolute_time();
+#endif
+	if ( status == CL_SUCCESS ) status = clEnqueueNDRangeKernel( queue, prog.kernels[PT_CL_LAYOUT],
+		1, NULL, &one, &one, 0, NULL, &event );
 	if ( status == CL_SUCCESS ) status = clEnqueueReadBuffer( queue, buffer, CL_TRUE, 0, sizeof( sizes ), sizes, 0, NULL, NULL );
+	prog.profilingNanosecondsPerTick = 1.0;
+#ifdef __APPLE__
+	// Apple can assign QUEUED on its worker after enqueue returns, so bracket
+	// through completion, not just the host enqueue call.
+	const cl_ulong hostAfter = mach_absolute_time();
+	cl_ulong queued = 0;
+	mach_timebase_info_data_t timebase;
+	if ( status == CL_SUCCESS && mach_timebase_info( &timebase ) == KERN_SUCCESS
+		&& clGetEventProfilingInfo( event, CL_PROFILING_COMMAND_QUEUED, sizeof( queued ), &queued, NULL ) == CL_SUCCESS ) {
+		prog.profilingNanosecondsPerTick = PT_CL_ProfilingClockScale( queued, hostBefore, hostAfter,
+			timebase.numer, timebase.denom );
+	}
+#endif
+	if ( event ) clReleaseEvent( event );
 	clReleaseMemObject( buffer );
 	if ( status != CL_SUCCESS ) return status;
 	const int expected[8] = {

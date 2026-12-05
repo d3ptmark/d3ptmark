@@ -225,7 +225,7 @@ idSoundChannel::ALStop
 ===================
 */
 void idSoundChannel::ALStop( void ) {
-	if ( alIsSource( openalSource ) ) {
+	if ( S_ALIsSource( openalSource ) ) {
 		alSourceStop( openalSource );
 		alSourcei( openalSource, AL_BUFFER, 0 );
 		// unassociate effect slot from source, so the effect slot can be deleted on shutdown
@@ -455,7 +455,7 @@ void idSoundEmitterLocal::CheckForCompletion( int current44kHzTime ) {
 			if ( !( chan->parms.soundShaderFlags & SSF_LOOPING ) ) {
 				ALint state = AL_PLAYING;
 
-				if ( alIsSource( chan->openalSource ) ) {
+				if ( S_ALIsSource( chan->openalSource ) ) {
 					alGetSourcei( chan->openalSource, AL_SOURCE_STATE, &state );
 				}
 				idSlowChannel slow = GetSlowChannel( chan );
@@ -976,7 +976,7 @@ void idSoundEmitterLocal::PauseAll( void ) {
 			continue;
 		}
 
-		if ( alIsSource( chan->openalSource ) ) {
+		if ( S_ALIsSource( chan->openalSource ) ) {
 			alSourcePause( chan->openalSource );
 			chan->paused = true;
 		}
@@ -998,7 +998,7 @@ void idSoundEmitterLocal::UnPauseAll( void ) {
 			continue;
 		}
 
-		if ( alIsSource( chan->openalSource ) && chan->paused ) {
+		if ( S_ALIsSource( chan->openalSource ) && chan->paused ) {
 			alSourcePlay( chan->openalSource );
 			chan->paused = false;
 		}

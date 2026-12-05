@@ -541,6 +541,27 @@ PT_INLINE int PT_SelectLights(
 		return 0;
 	}
 
+	// Keep the common one-pick reservoir scalar, avoiding dynamically indexed
+	// private arrays in the light loop. Importance, RNG order and PDF are unchanged.
+	if ( numPicks == 1 ) {
+		float total = 0.0f, pickedWeight = 0.0f;
+		int pick = 0;
+		for ( int i = 0; i < numLights; i++ ) {
+			const float w = LightImportance( &lights[i], pos, normal, emissionBoost, params );
+			if ( w <= 0.0f ) continue;
+			total += w;
+			const float p = w / total;
+			if ( PT_Rand( rng ) < p ) {
+				pick = i;
+				pickedWeight = w;
+			}
+		}
+		if ( total <= 0.0f ) return 0;
+		picked[0] = pick;
+		invPdf[0] = total / pickedWeight;
+		return 1;
+	}
+
 	float pickedW[PT_MAX_LIGHT_PICKS];
 	float total = 0.0f;
 	for ( int i = 0; i < numLights; i++ ) {

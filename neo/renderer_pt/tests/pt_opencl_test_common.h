@@ -110,7 +110,7 @@ static inline cl_mem Allocate( size_t count, unsigned char fill = 0xff ) {
 	const size_t bytes = count * sizeof( T ) > 0 ? count * sizeof( T ) : 4;
 	cl_mem buffer = clCreateBuffer( clTest.context, CL_MEM_READ_WRITE, bytes, NULL, &error );
 	CL_CHECK( error );
-	CL_CHECK( clEnqueueFillBuffer( clTest.queue, buffer, &fill, 1, 0, bytes, 0, NULL, NULL ) );
+	CL_CHECK( PT_CL_Fill( clTest.program, clTest.queue, buffer, fill, bytes ) );
 	return buffer;
 }
 
@@ -127,7 +127,7 @@ static inline void Download( void *data, cl_mem buffer, size_t bytes, size_t off
 }
 
 static inline void Memset( cl_mem buffer, unsigned char value, size_t bytes ) {
-	CL_CHECK( clEnqueueFillBuffer( clTest.queue, buffer, &value, 1, 0, bytes, 0, NULL, NULL ) );
+	CL_CHECK( PT_CL_Fill( clTest.program, clTest.queue, buffer, value, bytes ) );
 }
 
 // sets kernel arguments in order: SetArgs( kernel )( a )( b )...

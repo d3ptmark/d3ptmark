@@ -296,6 +296,9 @@ bool Init(void* _sdlWindow, void* sdlGlContext)
 
 void Shutdown()
 {
+#ifdef HAVE_PATHTRACER
+	R_PT_ShutdownUI();
+#endif
 	if ( imgui_initialized ) {
 		common->Printf( "Shutting down ImGui\n" );
 
@@ -312,6 +315,9 @@ void Shutdown()
 void NewFrame()
 {
 	D3P_ScopedCPUSample(Imgui_NewFrame);
+#ifdef HAVE_PATHTRACER
+	R_PT_UpdateUI();
+#endif
 	// it can happen that NewFrame() is called without EndFrame() having been called
 	// after the last NewFrame() call, for example when D3Radiant is active and in
 	// idSessionLocal::UpdateScreen() Sys_IsWindowVisible() returns false.

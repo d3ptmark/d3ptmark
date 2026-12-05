@@ -3061,12 +3061,18 @@ void idCommonLocal::Init( int argc, char **argv ) {
 	// window system; GLimp_Init falls back to a hidden window if that fails
 	comHeadless = Com_HeadlessRequested( argc, argv );
 	if ( comHeadless ) {
+  #ifdef __APPLE__
+		// SDL's EGL offscreen driver cannot create a macOS OpenGL context.
+		// Use a hidden native window; a graphical login is still required.
+		Sys_Printf( "Headless mode: hidden native window (macOS requires a display session)\n" );
+  #else
   #if SDL_VERSION_ATLEAST(3, 0, 0)
 		SDL_SetHint( SDL_HINT_VIDEO_DRIVER, "offscreen" );
   #else
 		SDL_setenv( "SDL_VIDEODRIVER", "offscreen", 1 );
   #endif
 		Sys_Printf( "Headless mode: SDL offscreen video driver, no window\n" );
+  #endif
 	}
 #endif
 

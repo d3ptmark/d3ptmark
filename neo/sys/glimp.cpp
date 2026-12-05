@@ -215,7 +215,9 @@ static bool GLimp_CreateWindow(glimpParms_t parms, bool hidden) {
 
 	r_windowResizable.ClearModified();
 #if SDL_VERSION_ATLEAST(2, 0, 0)
-	flags |= SDL_WINDOW_ALLOW_HIGHDPI;
+	if ( r_windowHighDPI.GetBool() ) {
+		flags |= SDL_WINDOW_ALLOW_HIGHDPI;
+	}
 
 	if ( r_windowResizable.GetBool() ) {
 		flags |= SDL_WINDOW_RESIZABLE;

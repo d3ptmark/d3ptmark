@@ -508,6 +508,7 @@ bool idPathTracerBackendOpenCL::Init( int width, int height ) {
 
 	common->Printf( "OpenCL path tracer: %s (%s), %dx%d\n", PT_CL_DeviceString( choice.device, CL_DEVICE_NAME ).c_str(),
 		PT_CL_DeviceString( choice.device, CL_DEVICE_VERSION ).c_str(), width, height );
+	common->Printf( "OpenCL profiling clock: %.6f ns/tick\n", program.profilingNanosecondsPerTick );
 	return true;
 }
 
@@ -936,7 +937,7 @@ float idPathTracerBackendOpenCL::ElapsedMs( size_t firstEvent, size_t endEvent )
 		return 0.0f;
 	}
 	if ( clGetEventProfilingInfo( events[endEvent - 1], CL_PROFILING_COMMAND_END, sizeof( end ), &end, NULL ) != CL_SUCCESS ) return 0.0f;
-	return end > begin ? (float)( ( end - begin ) * 1.0e-6 ) : 0.0f;
+	return PT_CL_ProfilingMilliseconds( begin, end, program.profilingNanosecondsPerTick );
 }
 
 /*

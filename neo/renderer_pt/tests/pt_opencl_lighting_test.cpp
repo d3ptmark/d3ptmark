@@ -6,6 +6,47 @@
 
 static const char *testKernels = R"CLC(
 
+__kernel void ReservoirChecks( __global const ptLight_t *lights, int numLights, __global int *result ) {
+	const int index = get_global_id( 0 );
+	const float position[3] = { index % 17 - 8.0f, index % 13 - 6.0f, index % 7 - 3.0f };
+	const float normal[3] = { 0.0f, 0.0f, 1.0f };
+	for ( int numPicks = 1; numPicks <= 8; numPicks *= 2 ) {
+		ptRng_t actual, reference;
+		PT_RngInit( &actual, index, 7 );
+		reference = actual;
+		int picks[8] = {}, expected[8] = {};
+		float weights[8] = {}, expectedW[8] = {};
+		const int count = PT_SelectLights( lights, numLights, position, normal, numPicks, 1.0f,
+			&actual, picks, weights, NULL );
+		float total = 0.0f;
+		for ( int i = 0; i < numLights; i++ ) {
+			const float w = LightImportance( &lights[i], position, normal, 1.0f, NULL );
+			if ( w <= 0.0f ) continue;
+			total += w;
+			const float probability = w / total;
+			for ( int j = 0; j < numPicks; j++ ) {
+				if ( PT_Rand( &reference ) < probability ) {
+					expected[j] = i;
+					expectedW[j] = w;
+				}
+			}
+		}
+		if ( count != ( total > 0.0f ? numPicks : 0 ) || actual.state != reference.state ) {
+			result[index] = 1;
+			return;
+		}
+		if ( total > 0.0f ) {
+			for ( int j = 0; j < numPicks; j++ ) {
+				if ( picks[j] != expected[j] || weights[j] != total / ( expectedW[j] * numPicks ) ) {
+					result[index] = 2;
+					return;
+				}
+			}
+		}
+	}
+	result[index] = 0;
+}
+
 /*
 ========================
 AreaSamples
@@ -846,6 +887,34 @@ main
 int main() {
 	const int init = PT_CL_TestInit( "OpenCL lighting test", testKernels );
 	if ( init ) return init;
+	{
+		const int count = 4096;
+		ptLight_t lights[64] = {};
+		for ( int i = 0; i < 64; i++ ) {
+			lights[i].type = PT_LIGHT_POINT;
+			lights[i].position[0] = i % 11 - 5.0f;
+			lights[i].position[1] = i % 7 - 3.0f;
+			lights[i].position[2] = i % 5 + 1.0f;
+			lights[i].color[0] = lights[i].color[1] = lights[i].color[2] = ( i % 4 ) * 0.25f;
+			lights[i].intensity = 1.0f;
+			lights[i].radius = 10.0f;
+			lights[i].projectedTextureIndex = -1;
+		}
+		cl_mem d_lights = Allocate<ptLight_t>( 64 );
+		cl_mem d_results = Allocate<int>( count );
+		Upload( d_lights, lights, sizeof( lights ) );
+		cl_kernel kernel = TestKernel( "ReservoirChecks" );
+		for ( int numLights : { 0, 1, 2, 64 } ) {
+			SetArgs( kernel )( d_lights )( numLights )( d_results );
+			Run1D( kernel, count, 64 );
+			std::vector<int> results( count );
+			Download( results.data(), d_results, results.size() * sizeof( int ) );
+			for ( int value : results ) CheckNear( "reservoir picks/PDF/RNG match reference", value, 0, 0 );
+		}
+		clReleaseKernel( kernel );
+		Free( d_results );
+		Free( d_lights );
+	}
 	k_areaSamples = TestKernel( "AreaSamples" );
 	k_helperChecks = TestKernel( "HelperChecks" );
 	k_projectionChecks = TestKernel( "ProjectionChecks" );

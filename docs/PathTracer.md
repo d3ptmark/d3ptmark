@@ -45,6 +45,31 @@ use (tens of seconds) and cached in `<fs_savepath>/<game>/ptcache/` (`r_ptOpenCL
 disables the cache). `r_ptBackend opencl` selects the backend; `auto` prefers CUDA. `r_ptInfo`
 lists all OpenCL platforms and devices and marks the active one.
 
+On macOS, the backend uses the system OpenCL framework, including on Apple Silicon.
+Buffer initialization uses an OpenCL kernel instead of `clEnqueueFillBuffer`, which
+can report success without writing memory on Apple's runtime. This keeps BVH
+construction and accumulation initialization on the GPU; tracing, denoising and
+benchmark quality settings are unchanged.
+
+Some Apple OpenCL drivers also return profiling timestamps in Mach ticks rather
+than nanoseconds. The startup layout check detects a matching host clock and
+applies its timebase conversion; compliant nanosecond clocks remain unchanged.
+`OpenCL profiling clock` in the console records the conversion. Old reports from
+affected drivers understate GPU times (41.67x on the tested M3 Pro), not frame wall
+times. A small reported GPU time therefore did not imply a presentation stall.
+
+An apparent freeze at the opening `game/enpro` cutscene on Apple Silicon can also
+come from sound, not OpenCL: Apple's OpenAL repeatedly throws and catches
+exceptions for `alIsSource(0)` while the mixer holds the shared sound mutex.
+Unassigned channels now skip that query; nonzero sources still use driver
+validation. This preserves sound, render quality and compute-backend selection.
+
+OpenCL's common one-light-pick reservoir uses scalar state rather than
+dynamically indexed private arrays. It keeps the same light importance,
+selection probabilities, RNG draws and sample/bounce budgets. Regression tests
+compare picks, PDF weights and final RNG state with the original algorithm,
+including the unchanged multi-pick cases.
+
 Differences from the CUDA kernels:
 
 - Textures live in one texel pool behind a descriptor table (OpenCL 1.2 buffers cannot hold
@@ -61,7 +86,8 @@ Differences from the CUDA kernels:
 `-DTESTS=ON` builds the regression tests; run `ctest --output-on-failure` in the build
 directory.
 
-- CPU: capture report, GPU/CPU telemetry (against a fake `/sys`), benchmark, material cache,
+- CPU: OpenAL unassigned-source query guard, capture report, GPU/CPU telemetry (fake Linux sensors; macOS statistics validation,
+  tick wrap and live read-only providers), benchmark, material cache,
   quality presets and, with `PATHTRACED`, the material editor.
 - CUDA: `pt_cuda_lighting_test`, `pt_cuda_denoising_test`, `pt_cuda_postprocess_test`,
   `pt_cuda_physical_test`. They skip without a CUDA device.
@@ -322,7 +348,8 @@ r_ptMaterial status | save | reset | revert
 | `r_ptAbort` / `r_glAbort` | Cancel, keeping finished images and report rows |
 | `r_ptReset` | Restart accumulation and drop cached materials and textures |
 | `r_ptInfo` | Backends, device, memory and timing |
-| `r_ptUI [quality\|settings\|physical]` | Tuning panel (Dear ImGui builds) |
+| `r_ptUI [quality\|settings\|physical\|telemetry]` | Tuning panel and live sensor graphs (Dear ImGui builds) |
+| `r_ptTelemetryStatus` | Print live graph sample counts/values and unavailable reasons; open the panel first |
 
 Spp targets are exact: captures split them into equal batches no larger than
 `r_ptSamplesPerPixel`, disable the startup quality ramp, and restore the previous renderer
@@ -366,14 +393,22 @@ starts a benchmark; it aborts the run.
 
 ### Headless runs
 
-`--headless` (or `+set com_headless 1`) starts the engine without a window, for servers and
+`--headless` (or `+set com_headless 1`) starts the engine without a visible window, for servers and
 scripted runs:
 
 - OpenGL uses SDL's `offscreen` video driver, which creates the context through EGL with no
   window system or display. This needs an EGL-capable driver (Mesa, NVIDIA). Where the
   offscreen driver has no OpenGL support (for example on Windows), the engine falls back to a
   hidden window, which still needs a desktop session.
+- macOS directly uses a hidden native Cocoa window, avoiding unsupported EGL
+  initialization attempts. It still requires a graphical desktop session, not a
+  displayless SSH session.
 - The resolution comes from `r_mode -1` with `r_customWidth` / `r_customHeight`.
+  By default these are window units: Retina can double each drawable dimension.
+  `r_windowHighDPI 0` makes windowed dimensions physical pixels; its interactive
+  default remains `1`. Changes require a full `vid_restart`. The Quality tab
+  displays window and drawable sizes and exposes this switch; render scale
+  operates on drawable pixels.
 - Sound is off (`s_noSound 1`), and console output goes to stdout.
 - After an `r_ptBenchmark` or `r_glBenchmark` run the engine quits with exit code 0
   (completed), 1 (aborted or failed) or 2 (did not start, e.g. a misspelled demo name).
@@ -382,6 +417,40 @@ scripted runs:
 
 Image saving, reports and telemetry work as usual; OpenGL frames are read back from the
 offscreen framebuffer.
+
+### Benchmark script (including macOS)
+
+Run `./benchmark.sh [demo]` from the project directory. It uses both built engines,
+an OpenGL baseline, then `low:1 gameplay_low:1 cinematic_low:1` on each available
+backend. macOS defaults to OpenCL only; other platforms try CUDA and OpenCL.
+Warm-up uses `shot_demo001` outside the measured runs. No presets, bounce budgets,
+denoising or sample targets are silently lowered, and `save_image 0` is retained.
+
+The script explicitly requests a **1280x1024 physical-pixel drawable**, not a
+2560x2048 Retina drawable. Trace dimensions still follow the preset's render
+scale and are recorded in `frames.csv`. macOS prefers data under `build/base`;
+other platforms prefer `d3data/base`, falling back to the available layout.
+Each run has isolated config/report paths and a shared kernel cache.
+
+Environment overrides:
+
+| Variable | Purpose |
+|----------|---------|
+| `D3_BASEPATH` | Doom 3 data directory containing `base/` |
+| `D3_BUILD_DIR` | Engine directory (default `build/`) |
+| `D3_RESOLUTION` | Physical drawable `WIDTHxHEIGHT` |
+| `D3_BINARIES` | Space-separated engine names |
+| `D3_BACKENDS` | Space-separated backend names |
+| `D3_PRESETS` | Space-separated `preset:spp` entries |
+| `D3_OUT` | Results directory, including `summary.csv` and per-run `console.log` |
+| `D3_APPLE_POWER_SNAPSHOT` | Absolute read-only snapshot path from an independently started collector; default disabled |
+
+For example, `D3_BINARIES=d3ptmark-le D3_PRESETS=gameplay_med:4 ./benchmark.sh`
+selects a smaller run matrix, not a lower-quality implementation. To use the
+optional collector described below, pass
+`D3_APPLE_POWER_SNAPSHOT="$HOME/d3ptmark-power-session/snapshot" ./benchmark.sh`.
+The script never launches a collector, requests elevation or runs the game as
+root. Missing privileged sensors do not suppress public telemetry or rendering.
 
 ### Live sequences
 
@@ -411,7 +480,7 @@ Primary samples/s is not rays/s. Reports include their own overhead. Arguments a
 with known credentials redacted, but local paths remain, so review reports before sharing.
 `r_ptCaptureTelemetry 0` disables sensors; `r_ptCaptureReport 0` disables reports.
 
-**Telemetry sources** are loaded at runtime, so nothing extra is needed to build:
+**Telemetry sources** use runtime-loaded libraries or system APIs, so nothing extra is needed to build:
 
 | Source | Provides |
 |--------|----------|
@@ -420,6 +489,85 @@ with known credentials redacted, but local paths remain, so review reports befor
 | `d3dkmt` | Any WDDM 2.4 GPU on Windows. Power is a share of the board limit (`gpu_power_pct`), not watts |
 | `linux_cpu` | `/proc/stat`, `k10temp`/`zenpower`/`coretemp`, RAPL package energy |
 | `windows_cpu` | System times, ACPI thermal zones (approximate), Energy Meter RAPL counters (Windows 11) |
+| `apple_iokit` | macOS Apple GPUs: driver-reported device utilization and optional system-memory allocation/in-use byte counters through read-only IORegistry |
+| `macos_cpu` | macOS (Apple Silicon and Intel): system-wide utilization from Mach host CPU tick deltas |
+
+The Apple GPU provider matches the IOAccelerator `model` to the backend device name
+and refuses ambiguous matches. `PerformanceStatistics` is an optional driver property,
+not a stable macOS sensor schema: each counter is offered only when its numeric value
+is readable at provider startup; disappearance or invalid values become sample errors.
+Utilization must be in [0,100]. It is
+the driver's device-wide observation, not process utilization or a rate derived from
+the capture interval. Three additional CSV columns preserve raw driver byte accounting:
+
+| CSV column | `PerformanceStatistics` property |
+|------------|----------------------------------|
+| `gpu_system_memory_allocated_bytes` | `Alloc system memory` |
+| `gpu_system_memory_in_use_bytes` | `In use system memory` |
+| `gpu_system_memory_driver_in_use_bytes` | `In use system memory (driver)` |
+
+These are optional nonnegative integer counters, not process-local OpenCL allocations,
+physical residency, dedicated VRAM, or total macOS memory usage. Their overlap and
+accounting scope are driver-defined: do not sum them or derive free GPU memory.
+A measured zero is valid; an absent/invalid counter stays blank. Values above the
+shared sample's exact integer range (2^53-1 bytes) are rejected.
+`metadata.json`'s additive `telemetry_sensor_provenance` object maps offered CSV columns
+to their exact registry properties and semantic limitations. Existing columns retain
+their meaning; the new byte columns are appended before `sensor_errors`.
+
+`gpu_memory_used_bytes` remains blank because GPU residency has not been verified.
+GPU/CPU temperatures, GPU memory clocks and fans have no supported numeric sensor
+API here. The installed Apple `gpu_power` sampler has no verified numeric GPU
+temperature field; **thermal pressure is not temperature**. CPU watts remain blank.
+CPU utilization needs two samples;
+very short captures may contain only the initial blank CPU rate.
+
+#### Opt-in privileged Apple power/frequency
+
+Run the external writer as your **normal user**, from the repository root:
+
+```sh
+sh scripts/apple-powermetrics.sh "$HOME/d3ptmark-power-session"
+```
+
+The directory must not already exist. This explicitly opts in to
+`sudo -n /usr/bin/powermetrics --samplers gpu_power --format text -n 1 -i 1000`.
+Only Apple's absolute system tool runs as root; the writer and engine never do.
+The collector cannot prompt: if you have not separately authorized sudo in your
+terminal (or policy forbids it), it writes a `denied` snapshot and exits nonzero.
+Do not run the game/collector script with sudo or change security settings.
+An optional second argument limits the number of samples; Ctrl-C stops collection.
+
+While it runs, add this engine command-line option:
+
+```sh
++set r_ptApplePowerSnapshot "$HOME/d3ptmark-power-session/snapshot"
+```
+
+The cvar defaults to empty and is not archived. The engine only reads the file;
+it never runs subprocesses, sudo, private IOReport or SMC calls. Existing IOKit
+utilization/memory and Mach CPU utilization are preserved. Provider metadata adds
+`apple_powermetrics` and per-column provenance:
+
+- `gpu_power_w`: `GPU Power` mW converted to W, **estimated** device-wide GPU
+  subsystem power, not measured board power. Apple's estimates may be inaccurate
+  and are not suitable for comparing devices.
+- `gpu_sm_clock_mhz`: `GPU HW active frequency` MHz, sample-average active hardware
+  frequency, not requested clock, a frequency distribution or memory clock.
+
+Only those exact installed-tool text labels/units are accepted. Unknown/missing
+fields stay blank with explicit errors; formats from other macOS releases are not
+guessed. The unprivileged writer atomically publishes complete versioned snapshots,
+with a collection-start timestamp, status and end marker. The reader accepts only
+regular current-user-owned files, rejects symlink files/group/world-writable files,
+limits reads to 64 KiB and rejects snapshots older than five seconds or over two
+seconds in the future. Failed/denied/stopped collectors, partial files, duplicate
+labels and invalid/out-of-range numbers never produce fabricated readings.
+Collection has bounded output and an eight-second watchdog.
+
+On the development M3 Pro, installed help and binary text labels were verified,
+but `sudo -n` was denied (no cached credentials). Parser fixtures and real denied
+benchmark reports were validated; **no live privileged watts or clocks were measured**.
 
 The GPU is matched by PCI address, then name, then as the only GPU of its vendor. Sensors
 that cannot be read stay blank, never zero. Rates are blank in the first row.
@@ -448,9 +596,26 @@ for quality. Editing a budget switches to `gameplay_custom`, `cinematic_custom` 
 Presets never change denoising, exposure, fog, depth of field or other look settings.
 
 `r_ptUI` opens the tuning panel: **Quality** (mode, presets, budgets, denoising),
-**Physical** (`d3ptmark-pt` only) and **All CVars** (searchable `r_pt*` settings with their
-limits). It edits the real cvars and is locked during captures; close it before taking
-screenshots.
+**Physical** (`d3ptmark-pt` only), **All CVars** (searchable `r_pt*` settings with their
+limits), and **Telemetry** (`r_ptUI telemetry`). Tuning edits the real cvars and is locked
+during captures; close the panel before taking screenshots.
+
+Telemetry graphs run independently of captures and `r_ptCaptureTelemetry`. A background
+worker samples the existing GPU/CPU providers at approximately 1 Hz while the panel is
+open, retaining up to 120 readings. GPU selection follows the active compute backend
+(including OpenCL), or OpenGL when PT is inactive. Closing the panel stops the worker.
+Each sensor has independent validity: unsupported sensors show an explicit reason,
+initial rate samples wait for a second reading, and failed readings are gaps rather
+than zeros or repeated stale values. `r_ptTelemetryStatus` prints this same live history
+for diagnostics without starting a capture.
+
+On Apple GPUs, device utilization, system-wide CPU utilization and any available raw
+driver system-memory allocation/in-use counters graph without sudo. Driver memory
+counters are **not** GPU resident memory, dedicated VRAM or process memory; hover their
+labels for exact provenance. Unsupported temperature and memory clocks remain
+unavailable. GPU power/core-clock graphs require the separately opted-in external
+collector described above; missing, denied or stale snapshots show their exact error
+without disabling the public sensors.
 
 **Sky**: the default environment is a dusty Mars-like gradient (see the sky cvars below).
 In `d3ptmark-pt` it also lights bounce misses; otherwise it is only a backdrop. It does not
@@ -462,6 +627,7 @@ replace authored skies. `r_ptSkyIntensity 0` turns it off.
 |------|---------|-------------|
 | `r_ptDraw` | `1` | Draw 3D views with the path tracer (0 = OpenGL) |
 | `r_ptBackend` | `auto` | `auto`, `cuda`, `opencl` |
+| `r_ptApplePowerSnapshot` | empty | macOS opt-in absolute external powermetrics snapshot path (not archived) |
 | `r_ptOpenCLPlatform` / `r_ptOpenCLDevice` | `-1` | OpenCL platform / device index, `-1` picks the best GPU |
 | `r_ptOpenCLCache` | `1` | Cache compiled OpenCL programs |
 | `r_ptMode` | `0` | Render mode, see above |

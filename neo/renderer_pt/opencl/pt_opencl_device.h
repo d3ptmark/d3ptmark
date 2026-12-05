@@ -61,6 +61,7 @@ enum ptClKernel_t {
 	PT_CL_NODE_BOUNDS,
 	PT_CL_SINGLE_LEAF,
 	PT_CL_LAYOUT,
+	PT_CL_FILL,
 	PT_CL_KERNEL_COUNT
 };
 
@@ -71,8 +72,21 @@ struct ptClProgram_t {
 	cl_kernel		kernels[PT_CL_KERNEL_COUNT];
 	size_t			maxWorkGroup[PT_CL_KERNEL_COUNT];
 	size_t			sortWorkGroup;	// PT_CL_SORT_WG the program was built with
+	double			profilingNanosecondsPerTick;
 	idList<cl_event> *		events;				// when set, every enqueued command appends its event
 };
+
+// Some Apple drivers return Mach ticks instead of the specified nanoseconds.
+// Only convert when the event's queued timestamp actually matches the host clock.
+inline double PT_CL_ProfilingClockScale( cl_ulong queued, cl_ulong hostBefore, cl_ulong hostAfter,
+	unsigned int numerator, unsigned int denominator ) {
+	return hostBefore > 0 && hostAfter >= hostBefore && queued >= hostBefore && queued <= hostAfter
+		&& numerator > 0 && denominator > 0 ? (double)numerator / denominator : 1.0;
+}
+
+inline float PT_CL_ProfilingMilliseconds( cl_ulong begin, cl_ulong end, double nanosecondsPerTick ) {
+	return end > begin ? (float)( ( end - begin ) * nanosecondsPerTick * 1.0e-6 ) : 0.0f;
+}
 
 struct ptClSceneView_t {
 	cl_mem	vertices;

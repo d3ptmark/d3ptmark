@@ -22,6 +22,8 @@ static idCVar r_ptCaptureReport( "r_ptCaptureReport", "1", CVAR_RENDERER | CVAR_
 	"write local settings, invocation and frame reports for PT captures and GL benchmarks" );
 static idCVar r_ptCaptureTelemetry( "r_ptCaptureTelemetry", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL,
 	"sample GPU (NVML, Linux sysfs/fdinfo or Windows D3DKMT) and CPU sensors at approximately 1 Hz during renderer captures" );
+static idCVar r_ptApplePowerSnapshot( "r_ptApplePowerSnapshot", "", CVAR_RENDERER,
+	"opt-in absolute path to an external Apple powermetrics collector snapshot; engine never invokes sudo" );
 
 /*
 ========================
@@ -81,7 +83,7 @@ static struct {
 	bool openGL = false;
 	idFile *frames = NULL, *settings = NULL, *telemetry = NULL;
 	idStr directory, mode, source, command, sourceFingerprint, cpuModel, telemetryStatus;
-	idStr telemetrySource, telemetrySensors, telemetryFailure, telemetryUnavailable;
+	idStr telemetrySource, telemetrySensors, telemetryFailure, telemetryUnavailable, telemetryProvenance;
 	idDict original, effective;
 	ptBackendDeviceInfo_t device = {};
 	bool haveDevice = false;
@@ -114,6 +116,9 @@ static idDict Settings() {
 		const idStr &name = kv->GetKey();
 		if ( ( report.openGL && !name.Icmpn( "r_", 2 ) ) || !name.Icmpn( "r_pt", 4 ) || !name.Icmpn( "r_screenshot", 12 )
 			|| !name.Icmp( "r_swapInterval" ) || !name.Icmp( "r_lightScale" )
+			|| !name.Icmp( "r_windowHighDPI" ) || !name.Icmp( "r_mode" )
+			|| !name.Icmp( "r_customWidth" ) || !name.Icmp( "r_customHeight" )
+			|| !name.Icmp( "r_fullscreen" ) || !name.Icmp( "r_fullscreenDesktop" )
 			|| !name.Icmp( "r_useSMP" ) || !name.Icmp( "com_fixedTic" ) || !name.Icmp( "g_stopTime" ) ) {
 			result.Set( name, PT_ReportSensitiveName( name.c_str() ) ? "[redacted]" : kv->GetValue().c_str() );
 		}
@@ -211,6 +216,7 @@ static bool Metadata( const char *status, const char *reason ) {
 	text += ",\n  \"telemetry_status\":" + PT_ReportJsonString( report.telemetryStatus.c_str() )
 		+ ",\n  \"telemetry_source\":" + ( report.telemetrySource.IsEmpty() ? "null" : PT_ReportJsonString( report.telemetrySource.c_str() ) )
 		+ ",\n  \"telemetry_sensors\":" + PT_ReportJsonString( report.telemetrySensors.c_str() )
+		+ ",\n  \"telemetry_sensor_provenance\":{" + report.telemetryProvenance + "}"
 		+ ",\n  \"telemetry_unavailable_reason\":" + ( report.telemetryFailure.IsEmpty() ? "null" : PT_ReportJsonString( report.telemetryFailure.c_str() ) )
 		+ ",\n  \"telemetry_unavailable_sensors\":" + PT_ReportJsonString( report.telemetryUnavailable.c_str() )
 		+ ",\n  \"telemetry_interval_ms\":1000,\n  \"gpu_stage_timing\":" + ( report.openGL ? "false" : "true" )
@@ -320,6 +326,7 @@ static void StartTelemetry() {
 	report.telemetrySensors.Clear();
 	report.telemetryFailure.Clear();
 	report.telemetryUnavailable.Clear();
+	report.telemetryProvenance.Clear();
 	report.stopTelemetry.store( false );
 	report.telemetryWriteFailed.store( false );
 	report.sensorError.store( false );
@@ -342,7 +349,7 @@ static void StartTelemetry() {
 	if ( target.name.IsEmpty() && target.pciBusId.IsEmpty() ) {
 		AppendItem( report.telemetryFailure, "; ", idStr( "gpu: device unknown" ) );
 	} else {
-		report.gpuTelemetry = PT_GPU_OpenTelemetry( target, failure );
+		report.gpuTelemetry = PT_GPU_OpenTelemetry( target, failure, r_ptApplePowerSnapshot.GetString() );
 		if ( !report.gpuTelemetry ) AppendItem( report.telemetryFailure, "; ", "gpu: " + failure );
 	}
 	report.cpuTelemetry = PT_CPU_OpenTelemetry( failure );
@@ -354,6 +361,12 @@ static void StartTelemetry() {
 		AppendItem( report.telemetrySource, "+", providers[i]->Source() );
 		AppendItem( report.telemetrySensors, ",", PT_GPU_OfferedSensors( *providers[i] ) );
 		AppendItem( report.telemetryUnavailable, ";", providers[i]->Unavailable() );
+		for ( int j = 0; j < PT_GPU_SENSOR_COUNT; j++ ) {
+			const char *provenance = providers[i]->Provenance( (ptGpuSensor_t)j );
+			if ( !provenance[0] ) continue;
+			AppendItem( report.telemetryProvenance, ",",
+				PT_ReportJsonString( ptGpuSensorColumns[j] ) + ":" + PT_ReportJsonString( provenance ) );
+		}
 	}
 	if ( !report.telemetryUnavailable.IsEmpty() ) {
 		common->Printf( "[ptreport] telemetry sensors not available: %s\n", report.telemetryUnavailable.c_str() );
