@@ -15,6 +15,12 @@
 ===============================================================================
 */
 
+// OpenCL C 1.2 requires NULL. AMD's Windows compiler (the LLVM/HIP frontend)
+// does not predefine it; the Linux and macOS compilers do.
+#ifndef NULL
+#define NULL ((void *)0)
+#endif
+
 #define MAX_TEXTURES	PT_MAX_TEXTURES
 
 // float constant, M_PI is a double and would promote device math to FP64

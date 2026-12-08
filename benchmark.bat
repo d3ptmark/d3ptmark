@@ -1,5 +1,5 @@
 @echo off
-rem Headless benchmark of both binaries (d3ptmark-pt, d3ptmark-le): an OpenGL baseline,
+rem Windowed benchmark of both binaries (d3ptmark-pt, d3ptmark-le): an OpenGL baseline,
 rem then every quality preset on every available backend. PRESETS lists preset:spp pairs (spp per demo frame).
 rem
 rem   benchmark.bat [demo]
@@ -12,7 +12,8 @@ rem Results: results\<timestamp>\summary.csv and one directory per run with
 rem   console.log
 rem   ptreports or glreports\benchmark\run_00001\   metadata.json, frames.csv, settings.csv, telemetry.csv
 rem   ptbench or glbench\<demo>\...\frame_*.png    every benchmarked frame
-rem On Windows headless mode falls back to a hidden window, so a desktop session is needed.
+rem Windows SDL has no offscreen or hidden OpenGL window, so each run renders in a
+rem visible window and quits when that benchmark command finishes.
 
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
@@ -21,7 +22,7 @@ if "%DEMO%"=="" set "DEMO=demo1.demo"
 set "RES=1280x1024"
 for /f "tokens=1,2 delims=x" %%a in ("%RES%") do (set "W=%%a" & set "H=%%b")
 if "%D3_BASEPATH%"=="" (set "BASEPATH=%CD%\d3data") else (set "BASEPATH=%D3_BASEPATH%")
-set "BIN=%CD%\build\RelWithDebInfo"
+set "BIN=%CD%\build\Debug"
 set "PRESETS=low:1 gameplay_low:1 cinematic_low:1"
 
 for /f %%t in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss"') do set "OUT=%CD%\results\%%t"
@@ -37,10 +38,10 @@ for %%b in (pt le) do if not exist "%BIN%\d3ptmark-%%b.exe" (
 	for %%k in (cuda opencl) do (
 		rem warm-up on a one-frame demo: caches the OpenCL kernels outside the measured
 		rem runs, and skips backends this binary or machine cannot use
-		call :run %%b_%%k_warmup d3ptmark-%%b +set r_ptBackend %%k +r_ptBenchmark shot_demo001 1 uncapped save_image 0
+		call :run %%b_%%k_warmup d3ptmark-%%b +set r_ptBackend %%k +r_ptBenchmark demo1.demo 1 uncapped save_image 0
 		if !RUNCODE! equ 0 (
 			for %%p in (%PRESETS%) do for /f "tokens=1,2 delims=:" %%x in ("%%p") do (
-				call :run %%b_%%k_%%x d3ptmark-%%b +set r_ptBackend %%k +set r_ptPreset %%x +r_ptBenchmark %DEMO% %%y uncapped save_image 1
+				call :run %%b_%%k_%%x d3ptmark-%%b +set r_ptBackend %%k +set r_ptPreset %%x +r_ptBenchmark %DEMO% %%y uncapped save_image 0
 			)
 		)
 	)
@@ -66,9 +67,9 @@ echo == %NAME%
 mkdir "%OUT%\%NAME%"
 rem savedata is shared so the OpenCL kernel cache is reused; the run's screenshots and
 rem reports are moved into its own directory afterwards
-start "" /wait "%EXE%" --headless +set fs_basepath "%BASEPATH%" +set fs_savepath "%OUT%\savedata" ^
+start "" /wait "%EXE%" +set fs_basepath "%BASEPATH%" +set fs_savepath "%OUT%\savedata" ^
 	+set fs_configpath "%OUT%\config\%NAME%" +set com_skipIntroVideos 1 +set r_screenshotFormat 2 ^
-	+set r_mode -1 +set r_customWidth %W% +set r_customHeight %H% !ARGS!
+	+set r_fullscreen 0 +set r_mode -1 +set r_customWidth %W% +set r_customHeight %H% !ARGS!
 set "RUNCODE=!errorlevel!"
 copy /y "%ENGINELOG%" "%OUT%\%NAME%\console.log" >nul 2>&1
 for /d %%d in ("%OUT%\savedata\base\screenshots\*") do move "%%d" "%OUT%\%NAME%\" >nul

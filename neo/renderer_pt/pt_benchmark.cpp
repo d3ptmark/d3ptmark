@@ -54,15 +54,36 @@ int R_PT_BenchmarkBatch() { return benchmark.batch; }
 
 /*
 ========================
+R_BenchmarkRequestedOnCommandLine
+
+True when this process was started to run a benchmark (+r_ptBenchmark /
++r_glBenchmark). A console r_ptBenchmark in an already running game does not
+count, so interactive use stays in the session.
+========================
+*/
+static bool R_BenchmarkRequestedOnCommandLine() {
+	const idList<idStr> &args = Com_GetStartupArguments();
+	for ( int i = 0; i < args.Num(); i++ ) {
+		if ( !idStr::Icmp( args[i], "+r_ptBenchmark" ) || !idStr::Icmp( args[i], "+r_glBenchmark" ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+========================
 R_BenchmarkHeadlessQuit
 
-A headless engine has nothing left to do once its benchmark is over: quit with
-0 (completed), 1 (aborted or failed) or 2 (did not start), for scripts and CI.
+Quit with 0 (completed), 1 (aborted or failed) or 2 (did not start) when a
+script is waiting on this process. Headless runs always quit. A visible window
+does too when the benchmark was the startup command: Windows cannot create the
+hidden SDL window --headless would use, and start /wait must still return.
 ========================
 */
 static void R_BenchmarkHeadlessQuit( int exitCode ) {
-	if ( !Com_IsHeadless() ) return;
-	common->Printf( "[bench] headless run finished, quitting with exit code %d\n", exitCode );
+	if ( !Com_IsHeadless() && !R_BenchmarkRequestedOnCommandLine() ) return;
+	common->Printf( "[bench] benchmark finished, quitting with exit code %d\n", exitCode );
 	Sys_SetExitCode( exitCode );
 	cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "quit\n" );
 }
