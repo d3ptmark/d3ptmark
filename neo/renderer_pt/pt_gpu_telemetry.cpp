@@ -316,17 +316,24 @@ template<typename T> static bool PT_LoadSymbol( ptLibrary_t library, const char 
 */
 
 namespace ptnvml {
-typedef int result_t;
-typedef struct device_s *device_t;
-struct utilization_t { unsigned int gpu, memory; };
-struct memory_t { unsigned long long total, free, used; };
-enum {
-	SUCCESS = 0,
-	ERROR_NOT_SUPPORTED = 3,
-	TEMPERATURE_GPU = 0,
-	CLOCK_SM = 1,
-	CLOCK_MEM = 2
-};
+	typedef int result_t;
+	typedef struct device_s *device_t;
+
+	struct utilization_t {
+		unsigned int gpu, memory; 
+	};
+
+	struct memory_t { 
+		unsigned long long total, free, used; 
+	};
+
+	enum {
+		SUCCESS = 0,
+		NOT_SUPPORTED = 3,
+		TEMPERATURE_GPU = 0,
+		CLOCK_SM = 1,
+		CLOCK_MEM = 2
+	};
 }
 
 class idGpuTelemetryNVML : public idGpuTelemetry {
@@ -391,7 +398,7 @@ public:
 		offered[PT_GPU_POWER_PCT] = offered[PT_GPU_FAN_RPM] = false;
 		for ( int i = 0; i < PT_GPU_SENSOR_COUNT; i++ ) {
 			if ( !offered[i] ) continue;
-			offered[i] = Read( (ptGpuSensor_t)i, probe ) != ptnvml::ERROR_NOT_SUPPORTED;
+			offered[i] = Read( (ptGpuSensor_t)i, probe ) != ptnvml::NOT_SUPPORTED;
 			if ( !offered[i] ) NotOffered( (ptGpuSensor_t)i, "not supported by this device/driver" );
 		}
 		return true;
@@ -430,7 +437,7 @@ private:
 
 	ptnvml::result_t Read( ptGpuSensor_t sensor, ptGpuTelemetrySample_t &sample ) {
 		unsigned int value = 0;
-		ptnvml::result_t result = ptnvml::ERROR_NOT_SUPPORTED;
+		ptnvml::result_t result = ptnvml::NOT_SUPPORTED;
 		switch ( sensor ) {
 		case PT_GPU_TEMPERATURE_C:
 			if ( temperature ) result = temperature( device, ptnvml::TEMPERATURE_GPU, &value );
