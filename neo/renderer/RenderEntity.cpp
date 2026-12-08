@@ -31,6 +31,12 @@ If you have questions concerning this license or the applicable additional terms
 #include "renderer/tr_local.h"
 
 idRenderEntityLocal::idRenderEntityLocal() {
+	// Never wrap to a previously issued lifetime identity.
+	static unsigned int nextPathTracerGeneration = 1;
+	pathTracerGeneration = nextPathTracerGeneration;
+	if ( nextPathTracerGeneration != 0 ) {
+		nextPathTracerGeneration++;
+	}
 	memset( &parms, 0, sizeof( parms ) );
 	memset( modelMatrix, 0, sizeof( modelMatrix ) );
 

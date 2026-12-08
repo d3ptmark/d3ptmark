@@ -147,6 +147,7 @@ public:
 	int						GetInteger( void ) const { return internalVar->integerValue; }
 	float					GetFloat( void ) const { return internalVar->floatValue; }
 
+	// NULL restores the registered default with normal change notifications.
 	void					SetString( const char *value ) { internalVar->InternalSetString( value ); }
 	void					SetBool( const bool value ) { internalVar->InternalSetBool( value ); }
 	void					SetInteger( const int value ) { internalVar->InternalSetInteger( value ); }
@@ -206,6 +207,8 @@ typedef void ( *cvarChangeCallback_t )( const idCVar &cvar );
 
 // Callbacks must remain valid until the CVar system shuts down.
 bool CVar_RegisterChangeCallback( const idCVar &cvar, cvarChangeCallback_t callback );
+// NULL if the CVar is not registered.
+const char *CVar_GetDefaultString( const idCVar &cvar );
 
 
 /*

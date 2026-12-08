@@ -18,49 +18,49 @@
 // OpenCL C 1.2 requires NULL. AMD's Windows compiler (the LLVM/HIP frontend)
 // does not predefine it; the Linux and macOS compilers do.
 #ifndef NULL
-#define NULL ((void *)0)
+#define NULL ( (void *)0 )
 #endif
 
-#define MAX_TEXTURES	PT_MAX_TEXTURES
+#define MAX_TEXTURES PT_MAX_TEXTURES
 
 // float constant, M_PI is a double and would promote device math to FP64
-#define PT_PI			3.14159265358979f
+#define PT_PI 3.14159265358979f
 
-#define PT_INLINE		static inline
+#define PT_INLINE static inline
 
 typedef struct {
-	float	origin[3];
-	float	direction[3];
-	float	tMin;
-	float	tMax;
-	float	worldTMin;	// non-weapon triangles closer than this are ignored
-	int		flags;
+	float origin[3];
+	float direction[3];
+	float tMin;
+	float tMax;
+	float worldTMin; // non-weapon triangles closer than this are ignored
+	int	  flags;
 } ptRay_t;
 
 typedef struct {
-	bool	hit;
-	float	t;
-	float	position[3];
-	float	normal[3];
-	float	tangent[3];
-	float	binormal[3];
-	float	texcoord[2];
-	float	barycentrics[3];	// (w, u, v)
-	int		materialIndex;
-	int		triangleIndex;
-	int		triFlags;			// ptTriangle_t::flags of the hit triangle
+	bool  hit;
+	float t;
+	float position[3];
+	float normal[3];
+	float tangent[3];
+	float binormal[3];
+	float texcoord[2];
+	float barycentrics[3]; // (w, u, v)
+	int	  materialIndex;
+	int	  triangleIndex;
+	int	  triFlags; // ptTriangle_t::flags of the hit triangle
 } ptHitInfo_t;
 
 // CUDA __device__ globals g_softShadowScale / g_rayOffset, staged per launch
 typedef struct {
-	float	softShadowScale;
-	float	rayOffset;
+	float softShadowScale;
+	float rayOffset;
 } ptClGlobals_t;
 
 // texture descriptor table + texel pool, replaces const cudaTexture_t *
 typedef struct {
-	__global const ptClTexture_t	*desc;
-	__global const uchar4			*texels;
+	__global const ptClTexture_t *desc;
+	__global const uchar4		 *texels;
 } ptClTextures_t;
 
 /*
@@ -147,7 +147,7 @@ PCG random numbers, bit identical to the CUDA backend
 ========================
 */
 typedef struct {
-	uint	state;
+	uint state;
 } ptRng_t;
 
 /*

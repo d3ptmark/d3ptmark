@@ -289,6 +289,19 @@ set(src_idlib
 	idlib/Heap.cpp
 )
 
+set(src_pt_gpu_telemetry renderer_pt/pt_gpu_telemetry.cpp)
+if(WIN32)
+	list(APPEND src_pt_gpu_telemetry
+		renderer_pt/pt_gpu_telemetry_win32.cpp
+		renderer_pt/pt_gpu_telemetry_nvml.cpp)
+elseif(APPLE)
+	list(APPEND src_pt_gpu_telemetry renderer_pt/pt_gpu_telemetry_osx.cpp)
+else()
+	list(APPEND src_pt_gpu_telemetry
+		renderer_pt/pt_gpu_telemetry_linux.cpp
+		renderer_pt/pt_gpu_telemetry_nvml.cpp)
+endif()
+
 set(src_renderer
 	renderer/Cinematic.cpp
 	renderer/GuiModel.cpp
@@ -345,7 +358,7 @@ set(src_renderer
 	# benchmark/capture report code is active in both binaries (GL benchmarks)
 	renderer_pt/pt_benchmark.cpp
 	renderer_pt/pt_capture_report.cpp
-	renderer_pt/pt_gpu_telemetry.cpp
+	${src_pt_gpu_telemetry}
 	renderer_pt/pt_live_telemetry.cpp
 )
 
@@ -788,7 +801,7 @@ function(add_engine_binary name pathtraced physical)
 			add_dependencies(${name} pt_opencl_program)
 		endif()
 	endif()
-	# GPU telemetry (pt_gpu_telemetry.cpp) loads NVML / pdh / dxgi at runtime
+	# GPU telemetry loads NVML / pdh / dxgi at runtime
 	target_link_libraries(${name} ${CMAKE_DL_LIBS})
 	if(APPLE)
 		target_link_libraries(${name} "-framework IOKit" "-framework CoreFoundation")
@@ -797,7 +810,7 @@ endfunction()
 
 if(APPLE)
 	# Sensor input must reject NaN/Inf despite the renderer's finite-math optimization.
-	set_source_files_properties(renderer_pt/pt_gpu_telemetry.cpp
+	set_source_files_properties(${src_pt_gpu_telemetry}
 		PROPERTIES COMPILE_OPTIONS "-fno-finite-math-only")
 endif()
 
@@ -828,6 +841,10 @@ target_link_libraries(d3xp idlib)
 # ---------------------------------------------------------------------------
 
 if(TESTS)
+	if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/renderer_pt/tests/pt_quality_preset_test.cpp"
+		OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/sound/tests/snd_openal_source_test.cpp")
+		message(FATAL_ERROR "Tests are local-only. Restore the test sources or set TESTS=OFF.")
+	endif()
 	enable_testing()
 
 	add_executable(snd_openal_source_test sound/tests/snd_openal_source_test.cpp)
@@ -874,16 +891,31 @@ if(TESTS)
 	pt_cpu_test(pt_capture_report_test)
 
 	# provider matching, fake Linux sensors and macOS sensor validation
-	add_executable(pt_gpu_telemetry_test renderer_pt/tests/pt_gpu_telemetry_test.cpp renderer_pt/pt_gpu_telemetry.cpp renderer_pt/pt_live_telemetry.cpp)
+	add_executable(pt_gpu_telemetry_test renderer_pt/tests/pt_gpu_telemetry_test.cpp ${src_pt_gpu_telemetry} renderer_pt/pt_live_telemetry.cpp)
 	target_link_libraries(pt_gpu_telemetry_test idlib ${CMAKE_DL_LIBS} ${SDL2_LIBRARY})
 	if(APPLE)
+		# Keep fake sysfs/procfs fixtures available without using Linux providers natively.
+		target_sources(pt_gpu_telemetry_test PRIVATE renderer_pt/pt_gpu_telemetry_linux.cpp)
 		target_link_libraries(pt_gpu_telemetry_test "-framework IOKit" "-framework CoreFoundation")
 		target_compile_options(pt_gpu_telemetry_test PRIVATE -fno-finite-math-only)
 	endif()
 	add_test(NAME pt_gpu_telemetry_test COMMAND pt_gpu_telemetry_test)
 	pt_cpu_test(pt_benchmark_test)
 	pt_cpu_test(pt_material_cache_test)
+	pt_cpu_test(pt_motion_cache_test)
 	pt_cpu_test(pt_quality_preset_test)
+	if(PATHTRACED)
+		set(pt_quality_variant pt_quality_preset_legacy_test)
+		set(pt_quality_variant_defines ${pt_test_defines})
+		list(REMOVE_ITEM pt_quality_variant_defines PT_PHYSICAL)
+	else()
+		set(pt_quality_variant pt_quality_preset_physical_test)
+		set(pt_quality_variant_defines ${pt_test_defines} PT_PHYSICAL)
+	endif()
+	add_executable(${pt_quality_variant} renderer_pt/tests/pt_quality_preset_test.cpp)
+	target_compile_definitions(${pt_quality_variant} PRIVATE ${pt_quality_variant_defines})
+	target_link_libraries(${pt_quality_variant} idlib)
+	add_test(NAME ${pt_quality_variant} COMMAND ${pt_quality_variant})
 
 	if(PATHTRACED)
 		pt_cpu_test(pt_material_editor_test)

@@ -58,6 +58,7 @@ public:
 	void					Set( const char *newValue, bool force, bool fromServer );
 	void					Reset( void );
 	void					AddChangeCallback( cvarChangeCallback_t callback );
+	const char *			GetDefaultString() const { return resetString.c_str(); }
 
 private:
 	void					NotifyChange( void );
@@ -528,6 +529,11 @@ bool CVar_RegisterChangeCallback( const idCVar &cvar, cvarChangeCallback_t callb
 	}
 	internal->AddChangeCallback( callback );
 	return true;
+}
+
+const char *CVar_GetDefaultString( const idCVar &cvar ) {
+	const idInternalCVar *internal = localCVarSystem.FindInternal( cvar.GetName() );
+	return internal ? internal->GetDefaultString() : NULL;
 }
 
 #define NUM_COLUMNS				77		// 78 - 1

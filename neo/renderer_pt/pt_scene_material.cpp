@@ -24,22 +24,22 @@ PT_InitMaterial
 static void PT_InitMaterial( ptMaterial_t &mat ) {
 	memset( &mat, 0, sizeof( mat ) );
 	mat.albedo[0] = mat.albedo[1] = mat.albedo[2] = 0.5f;
-	mat.albedo[3] = 1.0f;
-	mat.roughness = 0.7f;
-	mat.ior = 1.5f;
-	mat.albedoTexture = -1;
-	mat.normalTexture = -1;
-	mat.specularTexture = -1;
-	mat.emissionTexture = -1;
-	mat.emissionAlpha = 1.0f;
+	mat.albedo[3]								  = 1.0f;
+	mat.roughness								  = 0.7f;
+	mat.ior										  = 1.5f;
+	mat.albedoTexture							  = -1;
+	mat.normalTexture							  = -1;
+	mat.specularTexture							  = -1;
+	mat.emissionTexture							  = -1;
+	mat.emissionAlpha							  = 1.0f;
 	mat.emissionTransform[0] = mat.emissionTransform[4] = 1.0f;
-	mat.additiveMaskTexture = -1;
-	mat.additiveMaskAlpha = 1.0f;
+	mat.additiveMaskTexture								= -1;
+	mat.additiveMaskAlpha								= 1.0f;
 	mat.additiveMaskTransform[0] = mat.additiveMaskTransform[4] = 1.0f;
-	mat.blendMode = PT_BLEND_OPAQUE;
-	mat.bumpScale = 1.0f;
-	mat.texTransform[0] = 1.0f;
-	mat.texTransform[4] = 1.0f;
+	mat.blendMode												= PT_BLEND_OPAQUE;
+	mat.bumpScale												= 1.0f;
+	mat.texTransform[0]											= 1.0f;
+	mat.texTransform[4]											= 1.0f;
 }
 
 /*
@@ -70,13 +70,14 @@ int idPathTracerScene::GetOrAddMaterial( const idMaterial *material, const float
 	// register set: entities sharing a material with different shaderParms get
 	// separate slots. Slots are recycled across frames, a slot claimed this
 	// frame is only shared by surfaces with identical registers.
-	const bool animated = !material->ConstantRegisters() && shaderRegisters;
-	const unsigned int regHash = animated
-		? PT_HashWords( 2166136261u, shaderRegisters, material->GetNumRegisters() * sizeof( float ) ) : 0;
+	const bool		   animated = !material->ConstantRegisters() && shaderRegisters;
+	const unsigned int regHash	= animated
+		 ? PT_HashWords( 2166136261u, shaderRegisters, material->GetNumRegisters() * sizeof( float ) )
+		 : 0;
 
-	bool rebuild;
+	bool	  rebuild;
 	const int index = materialCache.Acquire( material, PT_HashString( material->GetName() ),
-		animated, regHash, frameCount, rebuild );
+											 animated, regHash, frameCount, rebuild );
 	if ( !rebuild ) {
 		return index;
 	}
@@ -86,7 +87,7 @@ int idPathTracerScene::GetOrAddMaterial( const idMaterial *material, const float
 	} else {
 		assert( index == materials.Num() );
 		ptMaterial_t mat;
-		idVec3 emission;
+		idVec3		 emission;
 		BuildMaterial( mat, emission, material, shaderRegisters );
 		materials.Append( mat );
 		materialEmission.Append( emission );
@@ -109,18 +110,18 @@ void idPathTracerScene::BuildMaterial( ptMaterial_t &mat, idVec3 &emission, cons
 
 	if ( r_ptDebug.GetBool() ) {
 		common->Printf( "BuildMaterial: %s (stages=%d, regs=%d, constRegs=%s)\n",
-			material->GetName(), material->GetNumStages(), material->GetNumRegisters(),
-			material->ConstantRegisters() ? "yes" : "no" );
+						material->GetName(), material->GetNumStages(), material->GetNumRegisters(),
+						material->ConstantRegisters() ? "yes" : "no" );
 	}
 
 	// extract coverage type and alpha test threshold from engine material
-	int coverage = 0; // local: 0=opaque, 1=perforated, 2=translucent
-	materialCoverage_t cov = material->Coverage();
+	int				   coverage = 0; // local: 0=opaque, 1=perforated, 2=translucent
+	materialCoverage_t cov		= material->Coverage();
 	if ( cov == MC_PERFORATED ) {
-		coverage = 1;
+		coverage	  = 1;
 		mat.alphaTest = 0.5f; // default threshold for perforated
 	} else if ( cov == MC_TRANSLUCENT ) {
-		coverage = 2;
+		coverage	  = 2;
 		mat.alphaTest = 0.0f; // translucent uses continuous alpha
 	}
 
@@ -131,41 +132,48 @@ void idPathTracerScene::BuildMaterial( ptMaterial_t &mat, idVec3 &emission, cons
 
 	// resolve registers: constant materials carry their own, animated ones use the
 	// entity's evaluated registers; fall back to 1.0 when none are available
-	const float *regs = material->ConstantRegisters();
-	const int numRegs = material->GetNumRegisters();
+	const float *regs	 = material->ConstantRegisters();
+	const int	 numRegs = material->GetNumRegisters();
 	if ( !regs ) {
 		regs = shaderRegisters;
 	}
 
-	// safe register lookup helper macro
-	#define SAFE_REG( regIdx ) ( ( regs && ( regIdx ) >= 0 && ( regIdx ) < numRegs ) ? regs[regIdx] : 1.0f )
+// safe register lookup helper macro
+#define SAFE_REG( regIdx ) ( ( regs && ( regIdx ) >= 0 && ( regIdx ) < numRegs ) ? regs[regIdx] : 1.0f )
 
-	mat.decalOverlay = mat.noShadows && ( material->GetSort() == SS_DECAL
-		|| material->TestMaterialFlag( MF_POLYGONOFFSET ) || cov == MC_TRANSLUCENT );
-	if ( material->TestMaterialFlag( MF_POLYGONOFFSET ) ) mat.polygonOffset = material->GetPolygonOffset();
+	mat.decalOverlay = mat.noShadows && ( material->GetSort() == SS_DECAL || material->TestMaterialFlag( MF_POLYGONOFFSET ) || cov == MC_TRANSLUCENT );
+	if ( material->TestMaterialFlag( MF_POLYGONOFFSET ) ) {
+		mat.polygonOffset = material->GetPolygonOffset();
+	}
 	// extract textures
-	const shaderStage_t *ambientBaseStage = NULL;   // first non-additive ambient stage
-	const shaderStage_t *ambientGlowStage = NULL;   // first additive ambient stage
-	const shaderStage_t *ambientMaskStage = NULL;
+	const shaderStage_t *ambientBaseStage	  = NULL; // first non-additive ambient stage
+	const shaderStage_t *ambientGlowStage	  = NULL; // first additive ambient stage
+	const shaderStage_t *ambientMaskStage	  = NULL;
 	const shaderStage_t *ambientBaseMaskStage = NULL;
 	const shaderStage_t *ambientGlowMaskStage = NULL;
-	const shaderStage_t *diffuseStage = NULL;
-	const shaderStage_t *normalStage = NULL;
-	const shaderStage_t *specularStage = NULL;
-	const shaderStage_t *albedoTextureStage = NULL;
-	bool hasActiveStage = false;
+	const shaderStage_t *diffuseStage		  = NULL;
+	const shaderStage_t *normalStage		  = NULL;
+	const shaderStage_t *specularStage		  = NULL;
+	const shaderStage_t *albedoTextureStage	  = NULL;
+	bool				 hasActiveStage		  = false;
 
 	for ( int i = 0; i < material->GetNumStages(); i++ ) {
 		const shaderStage_t *stage = material->GetStage( i );
-		if ( !stage ) continue;
-		if ( SAFE_REG( stage->conditionRegister ) == 0 ) continue;
-		hasActiveStage = true;
-		const int blendBits = stage->drawStateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+		if ( !stage ) {
+			continue;
+		}
+		if ( SAFE_REG( stage->conditionRegister ) == 0 ) {
+			continue;
+		}
+		hasActiveStage							= true;
+		const int			 blendBits			= stage->drawStateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
 		const shaderStage_t *precedingMaskStage = ambientMaskStage;
-		const bool writesAmbientAlpha = stage->lighting == SL_AMBIENT
+		const bool			 writesAmbientAlpha = stage->lighting == SL_AMBIENT
 			&& !( stage->drawStateBits & GLS_ALPHAMASK )
 			&& blendBits != ( GLS_SRCBLEND_ZERO | GLS_DSTBLEND_ONE );
-		if ( writesAmbientAlpha ) ambientMaskStage = NULL;
+		if ( writesAmbientAlpha ) {
+			ambientMaskStage = NULL;
+		}
 
 		// skip fragment program stages
 		if ( stage->newStage ) {
@@ -205,12 +213,12 @@ void idPathTracerScene::BuildMaterial( ptMaterial_t &mat, idVec3 &emission, cons
 					|| ( blendBits == ( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE ) );
 				if ( stageIsAdd ) {
 					if ( !ambientGlowStage ) {
-						ambientGlowStage = stage;
+						ambientGlowStage	 = stage;
 						ambientGlowMaskStage = precedingMaskStage;
 					}
 				} else {
 					if ( !ambientBaseStage ) {
-						ambientBaseStage = stage;
+						ambientBaseStage	 = stage;
 						ambientBaseMaskStage = precedingMaskStage;
 					}
 				}
@@ -239,10 +247,10 @@ void idPathTracerScene::BuildMaterial( ptMaterial_t &mat, idVec3 &emission, cons
 
 	mat.isAmbientOnly = !( diffuseStage || normalStage || specularStage );
 #ifdef PT_PHYSICAL
-	physicalMaterialInfo_t physical = material->GetPhysicalMaterial();
-	const ptMaterialProfile_t profile = R_PT_MaterialProfile( material );
-	const ptMaterialOverride_t *overrideValue = R_PT_MaterialOverride( material->GetName() );
-	const bool physicalSurface = hasActiveStage && ( physical.enabled || profile.label || overrideValue );
+	physicalMaterialInfo_t		physical		= material->GetPhysicalMaterial();
+	const ptMaterialProfile_t	profile			= R_PT_MaterialProfile( material );
+	const ptMaterialOverride_t *overrideValue	= R_PT_MaterialOverride( material->GetName() );
+	const bool					physicalSurface = hasActiveStage && ( physical.enabled || profile.label || overrideValue );
 #else
 	const bool physicalSurface = false;
 	(void)hasActiveStage;
@@ -254,7 +262,7 @@ void idPathTracerScene::BuildMaterial( ptMaterial_t &mat, idVec3 &emission, cons
 		}
 		mat.isAmbientOnly = 1;
 		mat.albedo[0] = mat.albedo[1] = mat.albedo[2] = mat.albedo[3] = 0;
-		mat.blendMode = PT_BLEND_ALPHA;
+		mat.blendMode												  = PT_BLEND_ALPHA;
 		return;
 	}
 
@@ -263,32 +271,38 @@ void idPathTracerScene::BuildMaterial( ptMaterial_t &mat, idVec3 &emission, cons
 	// validate perforated coverage
 	if ( coverage == 1 ) {
 		bool usableAlphaTest = false;
-		if ( diffuseStage && diffuseStage->hasAlphaTest ) usableAlphaTest = true;
-		if ( ambientBaseStage && ambientBaseStage->hasAlphaTest ) usableAlphaTest = true;
-		if ( ambientGlowStage && ambientGlowStage->hasAlphaTest ) usableAlphaTest = true;
+		if ( diffuseStage && diffuseStage->hasAlphaTest ) {
+			usableAlphaTest = true;
+		}
+		if ( ambientBaseStage && ambientBaseStage->hasAlphaTest ) {
+			usableAlphaTest = true;
+		}
+		if ( ambientGlowStage && ambientGlowStage->hasAlphaTest ) {
+			usableAlphaTest = true;
+		}
 		if ( !usableAlphaTest ) {
 			if ( r_ptDebug.GetBool() ) {
 				common->Printf( "  coverage=1 but no usable alpha-tested stage, downgrading to opaque\n" );
 			}
-			coverage = 0;
+			coverage	  = 0;
 			mat.alphaTest = 0.0f;
 		}
 	}
 
 	if ( r_ptDebug.GetBool() ) {
 		common->Printf( "  stages: coverage=%d ambBase=%s ambGlow=%s ambMask=%s diff=%s norm=%s spec=%s\n",
-			coverage,
-			ambientBaseStage ? "yes" : "no",
-			ambientGlowStage ? "yes" : "no",
-			ambientMaskStage ? "yes" : "no",
-			hasDiffuse ? "yes" : "no",
-			normalStage ? "yes" : "no",
-			specularStage ? "yes" : "no" );
+						coverage,
+						ambientBaseStage ? "yes" : "no",
+						ambientGlowStage ? "yes" : "no",
+						ambientMaskStage ? "yes" : "no",
+						hasDiffuse ? "yes" : "no",
+						normalStage ? "yes" : "no",
+						specularStage ? "yes" : "no" );
 	}
 
 	if ( hasDiffuse ) {
 		albedoTextureStage = diffuseStage;
-		mat.albedoTexture = AddTexture( diffuseStage->texture.image );
+		mat.albedoTexture  = AddTexture( diffuseStage->texture.image );
 		if ( mat.albedoTexture >= 0 ) {
 			mat.albedo[0] = SAFE_REG( diffuseStage->color.registers[0] );
 			mat.albedo[1] = SAFE_REG( diffuseStage->color.registers[1] );
@@ -317,18 +331,19 @@ void idPathTracerScene::BuildMaterial( ptMaterial_t &mat, idVec3 &emission, cons
 	if ( ambientGlowStage && ambientGlowStage->texture.image && !mat.isAmbientOnly ) {
 		int emTex = AddTexture( ambientGlowStage->texture.image );
 		if ( emTex >= 0 ) {
-			emissionTextureIdx = emTex;
-			mat.emissionTexture = emTex;
-			float emR = SAFE_REG( ambientGlowStage->color.registers[0] );
-			float emG = SAFE_REG( ambientGlowStage->color.registers[1] );
-			float emB = SAFE_REG( ambientGlowStage->color.registers[2] );
-			mat.emission[0] = emR;
-			mat.emission[1] = emG;
-			mat.emission[2] = emB;
-			mat.emissionUsesAlpha = ( ambientGlowStage->drawStateBits & GLS_SRCBLEND_BITS ) == GLS_SRCBLEND_SRC_ALPHA;
-			mat.emissionAlpha = SAFE_REG( ambientGlowStage->color.registers[3] );
+			emissionTextureIdx		= emTex;
+			mat.emissionTexture		= emTex;
+			float emR				= SAFE_REG( ambientGlowStage->color.registers[0] );
+			float emG				= SAFE_REG( ambientGlowStage->color.registers[1] );
+			float emB				= SAFE_REG( ambientGlowStage->color.registers[2] );
+			mat.emission[0]			= emR;
+			mat.emission[1]			= emG;
+			mat.emission[2]			= emB;
+			mat.emissionUsesAlpha	= ( ambientGlowStage->drawStateBits & GLS_SRCBLEND_BITS ) == GLS_SRCBLEND_SRC_ALPHA;
+			mat.emissionAlpha		= SAFE_REG( ambientGlowStage->color.registers[3] );
 			mat.emissionVertexColor = ambientGlowStage->vertexColor == SVC_MODULATE ? 1
-				: ambientGlowStage->vertexColor == SVC_INVERSE_MODULATE ? 2 : 0;
+				: ambientGlowStage->vertexColor == SVC_INVERSE_MODULATE				? 2
+																					: 0;
 			if ( ambientGlowStage->texture.hasMatrix && regs ) {
 				for ( int row = 0; row < 2; row++ ) {
 					for ( int col = 0; col < 3; col++ ) {
@@ -343,17 +358,19 @@ void idPathTracerScene::BuildMaterial( ptMaterial_t &mat, idVec3 &emission, cons
 	// for materials with NO diffuse stage
 	if ( !hasDiffuse && mat.albedoTexture < 0 ) {
 		const shaderStage_t *albedoSource = ambientBaseStage;
-		if ( !albedoSource ) albedoSource = ambientGlowStage;
+		if ( !albedoSource ) {
+			albedoSource = ambientGlowStage;
+		}
 
 		if ( albedoSource && albedoSource->texture.image ) {
 			albedoTextureStage = albedoSource;
-			int ambTex = AddTexture( albedoSource->texture.image );
+			int ambTex		   = AddTexture( albedoSource->texture.image );
 			if ( ambTex >= 0 ) {
 				mat.albedoTexture = ambTex;
-				mat.albedo[0] = SAFE_REG( albedoSource->color.registers[0] );
-				mat.albedo[1] = SAFE_REG( albedoSource->color.registers[1] );
-				mat.albedo[2] = SAFE_REG( albedoSource->color.registers[2] );
-				mat.albedo[3] = idMath::ClampFloat( 0.0f, 1.0f, SAFE_REG( albedoSource->color.registers[3] ) );
+				mat.albedo[0]	  = SAFE_REG( albedoSource->color.registers[0] );
+				mat.albedo[1]	  = SAFE_REG( albedoSource->color.registers[1] );
+				mat.albedo[2]	  = SAFE_REG( albedoSource->color.registers[2] );
+				mat.albedo[3]	  = idMath::ClampFloat( 0.0f, 1.0f, SAFE_REG( albedoSource->color.registers[3] ) );
 
 				// extract blend mode from ambient stage draw state bits
 				int srcBlend = albedoSource->drawStateBits & GLS_SRCBLEND_BITS;
@@ -364,7 +381,7 @@ void idPathTracerScene::BuildMaterial( ptMaterial_t &mat, idVec3 &emission, cons
 				} else if ( srcBlend == GLS_SRCBLEND_SRC_ALPHA && dstBlend == GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA ) {
 					mat.blendMode = PT_BLEND_ALPHA;
 				} else if ( ( srcBlend == GLS_SRCBLEND_DST_COLOR && dstBlend == GLS_DSTBLEND_ZERO )
-						|| ( srcBlend == GLS_SRCBLEND_ZERO && dstBlend == GLS_DSTBLEND_SRC_COLOR ) ) {
+							|| ( srcBlend == GLS_SRCBLEND_ZERO && dstBlend == GLS_DSTBLEND_SRC_COLOR ) ) {
 					mat.blendMode = PT_BLEND_MODULATE;
 				} else if ( srcBlend == GLS_SRCBLEND_ZERO && dstBlend == GLS_DSTBLEND_ONE_MINUS_SRC_COLOR ) {
 					mat.blendMode = PT_BLEND_MODULATE_INVERSE;
@@ -395,11 +412,11 @@ void idPathTracerScene::BuildMaterial( ptMaterial_t &mat, idVec3 &emission, cons
 			int ambSrc = blendStage->drawStateBits & GLS_SRCBLEND_BITS;
 			int ambDst = blendStage->drawStateBits & GLS_DSTBLEND_BITS;
 
-			bool isAdditive = ( ambSrc == GLS_SRCBLEND_ONE && ambDst == GLS_DSTBLEND_ONE );
-			bool isAlphaBlend = ( ambSrc == GLS_SRCBLEND_SRC_ALPHA && ambDst == GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
+			bool isAdditive		= ( ambSrc == GLS_SRCBLEND_ONE && ambDst == GLS_DSTBLEND_ONE );
+			bool isAlphaBlend	= ( ambSrc == GLS_SRCBLEND_SRC_ALPHA && ambDst == GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
 			bool isPremultAlpha = ( ambSrc == GLS_SRCBLEND_ONE && ambDst == GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
-			bool isFilter = ( ambSrc == GLS_SRCBLEND_DST_COLOR && ambDst == GLS_DSTBLEND_ZERO )
-						 || ( ambSrc == GLS_SRCBLEND_ZERO && ambDst == GLS_DSTBLEND_SRC_COLOR );
+			bool isFilter		= ( ambSrc == GLS_SRCBLEND_DST_COLOR && ambDst == GLS_DSTBLEND_ZERO )
+				|| ( ambSrc == GLS_SRCBLEND_ZERO && ambDst == GLS_DSTBLEND_SRC_COLOR );
 			bool isInverseFilter = ( ambSrc == GLS_SRCBLEND_ZERO && ambDst == GLS_DSTBLEND_ONE_MINUS_SRC_COLOR );
 
 			if ( isAdditive ) {
@@ -415,11 +432,11 @@ void idPathTracerScene::BuildMaterial( ptMaterial_t &mat, idVec3 &emission, cons
 			// for blended surfaces, use the blend stage texture as albedo if we don't have one
 			if ( mat.blendMode > 0 && blendStage->texture.image && mat.albedoTexture < 0 ) {
 				albedoTextureStage = blendStage;
-				mat.albedoTexture = AddTexture( blendStage->texture.image );
-				mat.albedo[0] = SAFE_REG( blendStage->color.registers[0] );
-				mat.albedo[1] = SAFE_REG( blendStage->color.registers[1] );
-				mat.albedo[2] = SAFE_REG( blendStage->color.registers[2] );
-				mat.albedo[3] = SAFE_REG( blendStage->color.registers[3] );
+				mat.albedoTexture  = AddTexture( blendStage->texture.image );
+				mat.albedo[0]	   = SAFE_REG( blendStage->color.registers[0] );
+				mat.albedo[1]	   = SAFE_REG( blendStage->color.registers[1] );
+				mat.albedo[2]	   = SAFE_REG( blendStage->color.registers[2] );
+				mat.albedo[3]	   = SAFE_REG( blendStage->color.registers[3] );
 			}
 
 			if ( r_ptDebug.GetBool() ) {
@@ -447,32 +464,38 @@ void idPathTracerScene::BuildMaterial( ptMaterial_t &mat, idVec3 &emission, cons
 	}
 
 	if ( albedoTextureStage && albedoTextureStage->texture.hasMatrix && regs ) {
-		const int ( *matrix )[3] = albedoTextureStage->texture.matrix;
-		mat.texTransform[0] = SAFE_REG( matrix[0][0] );
-		mat.texTransform[1] = SAFE_REG( matrix[0][1] );
-		mat.texTransform[2] = SAFE_REG( matrix[0][2] );
-		mat.texTransform[3] = SAFE_REG( matrix[1][0] );
-		mat.texTransform[4] = SAFE_REG( matrix[1][1] );
-		mat.texTransform[5] = SAFE_REG( matrix[1][2] );
+		const int( *matrix )[3] = albedoTextureStage->texture.matrix;
+		mat.texTransform[0]		= SAFE_REG( matrix[0][0] );
+		mat.texTransform[1]		= SAFE_REG( matrix[0][1] );
+		mat.texTransform[2]		= SAFE_REG( matrix[0][2] );
+		mat.texTransform[3]		= SAFE_REG( matrix[1][0] );
+		mat.texTransform[4]		= SAFE_REG( matrix[1][1] );
+		mat.texTransform[5]		= SAFE_REG( matrix[1][2] );
 	}
 	if ( albedoTextureStage ) {
-		mat.useVertexColor = albedoTextureStage->vertexColor == SVC_MODULATE ? 1
-			: albedoTextureStage->vertexColor == SVC_INVERSE_MODULATE ? 2 : 0;
-		const int srcBlend = albedoTextureStage->drawStateBits & GLS_SRCBLEND_BITS;
+		mat.useVertexColor	  = albedoTextureStage->vertexColor == SVC_MODULATE ? 1
+			   : albedoTextureStage->vertexColor == SVC_INVERSE_MODULATE		? 2
+																				: 0;
+		const int srcBlend	  = albedoTextureStage->drawStateBits & GLS_SRCBLEND_BITS;
 		mat.additiveUsesAlpha = srcBlend == GLS_SRCBLEND_SRC_ALPHA
-			? PT_ADDITIVE_SOURCE_ALPHA : PT_ADDITIVE_ONE;
+			? PT_ADDITIVE_SOURCE_ALPHA
+			: PT_ADDITIVE_ONE;
 		if ( mat.blendMode == PT_BLEND_ADD && srcBlend == GLS_SRCBLEND_DST_ALPHA ) {
 			const shaderStage_t *maskStage = albedoTextureStage == ambientBaseStage ? ambientBaseMaskStage
-				: albedoTextureStage == ambientGlowStage ? ambientGlowMaskStage : NULL;
-			mat.additiveUsesAlpha = PT_ADDITIVE_LOCAL_MASK;
-			if ( maskStage ) mat.additiveMaskTexture = AddTexture( maskStage->texture.image );
+				: albedoTextureStage == ambientGlowStage							? ambientGlowMaskStage
+																					: NULL;
+			mat.additiveUsesAlpha		   = PT_ADDITIVE_LOCAL_MASK;
+			if ( maskStage ) {
+				mat.additiveMaskTexture = AddTexture( maskStage->texture.image );
+			}
 			if ( !maskStage || mat.additiveMaskTexture < 0 ) {
 				common->Warning( "PT material '%s': DST_ALPHA additive stage has no supported resident local alpha mask; overlay omitted",
-					material->GetName() );
+								 material->GetName() );
 			} else {
-				mat.additiveMaskAlpha = SAFE_REG( maskStage->color.registers[3] );
+				mat.additiveMaskAlpha		= SAFE_REG( maskStage->color.registers[3] );
 				mat.additiveMaskVertexColor = maskStage->vertexColor == SVC_MODULATE ? 1
-					: maskStage->vertexColor == SVC_INVERSE_MODULATE ? 2 : 0;
+					: maskStage->vertexColor == SVC_INVERSE_MODULATE				 ? 2
+																					 : 0;
 				if ( maskStage->texture.hasMatrix && regs ) {
 					for ( int row = 0; row < 2; row++ ) {
 						for ( int col = 0; col < 3; col++ ) {
@@ -487,7 +510,7 @@ void idPathTracerScene::BuildMaterial( ptMaterial_t &mat, idVec3 &emission, cons
 	// colors are multiplied in gamma space by the GL renderer, decode every
 	// factor so that the product encoded with r_ptGamma 2.2 matches it
 	for ( int c = 0; c < 3; c++ ) {
-		mat.albedo[c] = PT_SrgbToLinear( mat.albedo[c] );
+		mat.albedo[c]	= PT_SrgbToLinear( mat.albedo[c] );
 		mat.emission[c] = PT_SrgbToLinear( mat.emission[c] );
 	}
 	emission.Set( mat.emission[0], mat.emission[1], mat.emission[2] );
@@ -500,24 +523,26 @@ void idPathTracerScene::BuildMaterial( ptMaterial_t &mat, idVec3 &emission, cons
 	effectName.ToLower();
 	const bool fxMaterial = !effectName.Icmpn( "textures/particles/", 19 )
 		|| !effectName.Icmpn( "textures/sfx/", 13 ) || !effectName.Icmpn( "models/weapons/", 15 );
-	const bool luminousFx = fxMaterial && ( effectName.Find( "flame" ) >= 0 || effectName.Find( "mflash" ) >= 0
-		|| effectName.Find( "spark" ) >= 0 || effectName.Find( "fire" ) >= 0 );
-	mat.emissiveOverlay = mat.isAmbientOnly && ( mat.blendMode == PT_BLEND_ADD
-		|| ( luminousFx && mat.blendMode == PT_BLEND_ALPHA ) );
+	const bool luminousFx = fxMaterial && ( effectName.Find( "flame" ) >= 0 || effectName.Find( "mflash" ) >= 0 || effectName.Find( "spark" ) >= 0 || effectName.Find( "fire" ) >= 0 );
+	mat.emissiveOverlay	  = mat.isAmbientOnly && ( mat.blendMode == PT_BLEND_ADD || ( luminousFx && mat.blendMode == PT_BLEND_ALPHA ) );
 	const bool calibrated = profile.label && !overrideValue;
-	if ( !overrideValue && profile.label ) overrideValue = &profile.value;
+	if ( !overrideValue && profile.label ) {
+		overrideValue = &profile.value;
+	}
 	// Untextured conductors need linear reflectance, not the gray diffuse fallback.
 	if ( overrideValue && mat.albedoTexture < 0 ) {
-		for ( int c = 0; c < 3; c++ ) mat.albedo[c] += ( 0.6f - mat.albedo[c] ) * overrideValue->metallic;
+		for ( int c = 0; c < 3; c++ ) {
+			mat.albedo[c] += ( 0.6f - mat.albedo[c] ) * overrideValue->metallic;
+		}
 	}
 	if ( overrideValue ) {
-		physical.enabled = true;
-		physical.metallic = overrideValue->metallic;
-		physical.roughness = overrideValue->roughness;
+		physical.enabled	  = true;
+		physical.metallic	  = overrideValue->metallic;
+		physical.roughness	  = overrideValue->roughness;
 		physical.transmission = overrideValue->transmission;
-		physical.ior = overrideValue->ior;
-		physical.thin = (int)overrideValue->thin;
-		physical.thickness = overrideValue->thickness;
+		physical.ior		  = overrideValue->ior;
+		physical.thin		  = (int)overrideValue->thin;
+		physical.thickness	  = overrideValue->thickness;
 		for ( int c = 0; c < 3; c++ ) {
 			physical.absorption[c] = overrideValue->absorption[c];
 			mat.albedo[c] *= overrideValue->tint[c];
@@ -525,25 +550,33 @@ void idPathTracerScene::BuildMaterial( ptMaterial_t &mat, idVec3 &emission, cons
 	}
 	if ( physical.enabled ) {
 		mat.physicalMaterial = calibrated ? PT_PHYSICAL_CALIBRATED : PT_PHYSICAL_AUTHORED;
-		mat.transmission = physical.transmission;
-		mat.ior = physical.ior;
+		mat.transmission	 = physical.transmission;
+		mat.ior				 = physical.ior;
 		mat.thinTransmission = physical.thin;
-		mat.thickness = physical.thickness;
-		for ( int c = 0; c < 3; c++ ) mat.absorption[c] = physical.absorption[c];
-		if ( physical.roughness >= 0.0f ) mat.roughness = physical.roughness;
-		if ( physical.metallic >= 0.0f ) mat.metallic = physical.metallic;
+		mat.thickness		 = physical.thickness;
+		for ( int c = 0; c < 3; c++ ) {
+			mat.absorption[c] = physical.absorption[c];
+		}
+		if ( physical.roughness >= 0.0f ) {
+			mat.roughness = physical.roughness;
+		}
+		if ( physical.metallic >= 0.0f ) {
+			mat.metallic = physical.metallic;
+		}
 		// Physical transport replaces legacy overlay compositing, not its texture.
 		mat.blendMode = PT_BLEND_OPAQUE;
 		if ( mat.isAmbientOnly ) {
 			mat.emission[0] = mat.emission[1] = mat.emission[2] = 0.0f;
-			mat.emissionTexture = -1;
+			mat.emissionTexture									= -1;
 			emission.Zero();
 		}
 		mat.isAmbientOnly = 0;
 		mat.decalOverlay = mat.emissiveOverlay = 0;
-		if ( !calibrated || physical.transmission > 0 ) mat.noShadows = 0;
+		if ( !calibrated || physical.transmission > 0 ) {
+			mat.noShadows = 0;
+		}
 	}
 #endif
 
-	#undef SAFE_REG
+#undef SAFE_REG
 }

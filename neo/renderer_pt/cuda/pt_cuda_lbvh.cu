@@ -54,14 +54,15 @@ ComputeMortonCodesKernel
 */
 __global__ void ComputeMortonCodesKernel(
 	const ptTriangle_t *triangles,
-	int numTriangles,
-	unsigned int *mortonCodes,
-	int *indices,
+	int					numTriangles,
+	unsigned int	   *mortonCodes,
+	int				   *indices,
 	float sceneMinX, float sceneMinY, float sceneMinZ,
-	float sceneInvExtX, float sceneInvExtY, float sceneInvExtZ
-) {
+	float sceneInvExtX, float sceneInvExtY, float sceneInvExtZ ) {
 	int idx = blockIdx.x * blockDim.x + threadIdx.x;
-	if ( idx >= numTriangles ) return;
+	if ( idx >= numTriangles ) {
+		return;
+	}
 
 	const ptTriangle_t &tri = triangles[idx];
 
@@ -76,7 +77,7 @@ __global__ void ComputeMortonCodesKernel(
 	float nz = ( cz - sceneMinZ ) * sceneInvExtZ;
 
 	mortonCodes[idx] = morton3D( nx, ny, nz );
-	indices[idx] = idx;
+	indices[idx]	 = idx;
 }
 
 /*
@@ -94,11 +95,12 @@ lbvhDelta
 */
 __device__ __forceinline__ int lbvhDelta(
 	const unsigned int *sortedCodes,
-	int numPrimitives,
-	int i,
-	int j
-) {
-	if ( j < 0 || j >= numPrimitives ) return -1;
+	int					numPrimitives,
+	int					i,
+	int					j ) {
+	if ( j < 0 || j >= numPrimitives ) {
+		return -1;
+	}
 	unsigned int ci = sortedCodes[i];
 	unsigned int cj = sortedCodes[j];
 	if ( ci == cj ) {
@@ -123,19 +125,20 @@ BuildRadixTreeKernel
 */
 __global__ void BuildRadixTreeKernel(
 	const unsigned int *sortedMortonCodes,
-	int numPrimitives,
-	ptBVHNode_t *nodes,
-	int *parents
-) {
+	int					numPrimitives,
+	ptBVHNode_t		   *nodes,
+	int				   *parents ) {
 	int i = blockIdx.x * blockDim.x + threadIdx.x;
-	if ( i >= numPrimitives - 1 ) return;
+	if ( i >= numPrimitives - 1 ) {
+		return;
+	}
 
 	int N = numPrimitives;
 
 	// determine direction of the range (+1 or -1)
 	int deltaRight = lbvhDelta( sortedMortonCodes, N, i, i + 1 );
 	int deltaLeft  = lbvhDelta( sortedMortonCodes, N, i, i - 1 );
-	int d = ( deltaRight >= deltaLeft ) ? 1 : -1;
+	int d		   = ( deltaRight >= deltaLeft ) ? 1 : -1;
 
 	// compute upper bound for range length
 	// lmax must stay a power of two for the binary search below: clamping it to N
@@ -143,7 +146,7 @@ __global__ void BuildRadixTreeKernel(
 	// of two, dropping them from the tree. No bound is needed, lbvhDelta returns -1
 	// outside [0, N), which always ends the loop.
 	int deltaMin = lbvhDelta( sortedMortonCodes, N, i, i - d );
-	int lmax = 2;
+	int lmax	 = 2;
 	while ( lbvhDelta( sortedMortonCodes, N, i, i + lmax * d ) > deltaMin ) {
 		lmax <<= 1;
 	}
@@ -155,20 +158,24 @@ __global__ void BuildRadixTreeKernel(
 			l += t;
 		}
 	}
-	int j = i + l * d;  // other end of the range
+	int j = i + l * d; // other end of the range
 
 	// find the split position
 	int deltaNode = lbvhDelta( sortedMortonCodes, N, i, j );
-	int s = 0;
-	int maxLen = l;
+	int s		  = 0;
+	int maxLen	  = l;
 	// binary search within the range for the highest split point
-	for ( int div = 2; ; div <<= 1 ) {
+	for ( int div = 2;; div <<= 1 ) {
 		int t = ( maxLen + div - 1 ) / div;
-		if ( t <= 0 ) break;
+		if ( t <= 0 ) {
+			break;
+		}
 		if ( lbvhDelta( sortedMortonCodes, N, i, i + ( s + t ) * d ) > deltaNode ) {
 			s += t;
 		}
-		if ( t == 1 ) break;
+		if ( t == 1 ) {
+			break;
+		}
 	}
 	int gamma = i + s * d + min( d, 0 );
 
@@ -179,27 +186,27 @@ __global__ void BuildRadixTreeKernel(
 	// left child: covers [first, gamma]
 	int leftChild;
 	if ( first == gamma ) {
-		leftChild = N - 1 + gamma;       // single leaf -> leaf node
+		leftChild = N - 1 + gamma; // single leaf -> leaf node
 	} else {
-		leftChild = gamma;               // multiple leaves -> internal node
+		leftChild = gamma; // multiple leaves -> internal node
 	}
 
 	// right child: covers [gamma+1, last]
 	int rightChild;
 	if ( last == gamma + 1 ) {
-		rightChild = N - 1 + gamma + 1;  // single leaf -> leaf node
+		rightChild = N - 1 + gamma + 1; // single leaf -> leaf node
 	} else {
-		rightChild = gamma + 1;          // multiple leaves -> internal node
+		rightChild = gamma + 1; // multiple leaves -> internal node
 	}
 
 	// store internal node
-	nodes[i].leftChild  = leftChild;
-	nodes[i].rightChild = rightChild;
-	nodes[i].primitiveCount = 0;  // internal node — no direct primitives
+	nodes[i].leftChild		= leftChild;
+	nodes[i].rightChild		= rightChild;
+	nodes[i].primitiveCount = 0; // internal node — no direct primitives
 	nodes[i].firstPrimitive = 0;
 
 	// store parent pointers (children -> this node)
-	parents[leftChild]  = i;
+	parents[leftChild]	= i;
 	parents[rightChild] = i;
 }
 
@@ -218,31 +225,32 @@ InitLeafNodesKernel
 */
 __global__ void InitLeafNodesKernel(
 	const ptTriangle_t *triangles,
-	const int *sortedTriIndices,
-	ptBVHNode_t *nodes,
-	int numPrimitives
-) {
+	const int		   *sortedTriIndices,
+	ptBVHNode_t		   *nodes,
+	int					numPrimitives ) {
 	int i = blockIdx.x * blockDim.x + threadIdx.x;
-	if ( i >= numPrimitives ) return;
+	if ( i >= numPrimitives ) {
+		return;
+	}
 
 	int nodeIdx = numPrimitives - 1 + i;
-	int triIdx  = sortedTriIndices[i];
+	int triIdx	= sortedTriIndices[i];
 
 	// mark as leaf
-	nodes[nodeIdx].leftChild  = -1;
-	nodes[nodeIdx].rightChild = -1;
-	nodes[nodeIdx].firstPrimitive = i;       // offset into triIndices
+	nodes[nodeIdx].leftChild	  = -1;
+	nodes[nodeIdx].rightChild	  = -1;
+	nodes[nodeIdx].firstPrimitive = i; // offset into triIndices
 	nodes[nodeIdx].primitiveCount = 1;
 
 	// copy bounds with epsilon padding
-	const float EPSILON = 0.001f;
-	const ptTriangle_t &tri = triangles[triIdx];
-	nodes[nodeIdx].bounds[0] = tri.bounds[0] - EPSILON;
-	nodes[nodeIdx].bounds[1] = tri.bounds[1] - EPSILON;
-	nodes[nodeIdx].bounds[2] = tri.bounds[2] - EPSILON;
-	nodes[nodeIdx].bounds[3] = tri.bounds[3] + EPSILON;
-	nodes[nodeIdx].bounds[4] = tri.bounds[4] + EPSILON;
-	nodes[nodeIdx].bounds[5] = tri.bounds[5] + EPSILON;
+	const float			EPSILON = 0.001f;
+	const ptTriangle_t &tri		= triangles[triIdx];
+	nodes[nodeIdx].bounds[0]	= tri.bounds[0] - EPSILON;
+	nodes[nodeIdx].bounds[1]	= tri.bounds[1] - EPSILON;
+	nodes[nodeIdx].bounds[2]	= tri.bounds[2] - EPSILON;
+	nodes[nodeIdx].bounds[3]	= tri.bounds[3] + EPSILON;
+	nodes[nodeIdx].bounds[4]	= tri.bounds[4] + EPSILON;
+	nodes[nodeIdx].bounds[5]	= tri.bounds[5] + EPSILON;
 }
 
 /*
@@ -252,9 +260,11 @@ BuildEscapeLinksKernel
 */
 __global__ void BuildEscapeLinksKernel( ptBVHNode_t *nodes, const int *parents, int numNodes ) {
 	const int idx = blockIdx.x * blockDim.x + threadIdx.x;
-	if ( idx >= numNodes ) return;
+	if ( idx >= numNodes ) {
+		return;
+	}
 
-	int child = idx;
+	int child  = idx;
 	int parent = parents[child];
 	int escape = -1;
 	while ( parent >= 0 ) {
@@ -262,7 +272,7 @@ __global__ void BuildEscapeLinksKernel( ptBVHNode_t *nodes, const int *parents, 
 			escape = nodes[parent].rightChild;
 			break;
 		}
-		child = parent;
+		child  = parent;
 		parent = parents[child];
 	}
 	nodes[idx].escapeIndex = escape;
@@ -283,12 +293,13 @@ ComputeNodeBoundsKernel
 */
 __global__ void ComputeNodeBoundsKernel(
 	ptBVHNode_t *nodes,
-	const int *parents,
-	int *atomicCounters,
-	int numPrimitives
-) {
+	const int	*parents,
+	int			*atomicCounters,
+	int			 numPrimitives ) {
 	int i = blockIdx.x * blockDim.x + threadIdx.x;
-	if ( i >= numPrimitives ) return;
+	if ( i >= numPrimitives ) {
+		return;
+	}
 
 	// start at leaf node
 	int parent = parents[numPrimitives - 1 + i];
@@ -306,7 +317,7 @@ __global__ void ComputeNodeBoundsKernel(
 
 		// the sibling's bounds were written by another SM in this launch; bypass
 		// the non-coherent L1 and read them from L2
-		const int left  = __ldcg( &nodes[parent].leftChild );
+		const int left	= __ldcg( &nodes[parent].leftChild );
 		const int right = __ldcg( &nodes[parent].rightChild );
 
 		float lb[6], rb[6];
@@ -341,30 +352,31 @@ InitSingleLeafKernel
 */
 __global__ void InitSingleLeafKernel(
 	const ptTriangle_t *triangles,
-	ptBVHNode_t *nodes,
-	int *triIndices
-) {
-	if ( threadIdx.x != 0 || blockIdx.x != 0 ) return;
+	ptBVHNode_t		   *nodes,
+	int				   *triIndices ) {
+	if ( threadIdx.x != 0 || blockIdx.x != 0 ) {
+		return;
+	}
 
 	triIndices[0] = 0;
 
-	nodes[0].leftChild  = -1;
-	nodes[0].rightChild = -1;
+	nodes[0].leftChild		= -1;
+	nodes[0].rightChild		= -1;
 	nodes[0].firstPrimitive = 0;
 	nodes[0].primitiveCount = 1;
-	nodes[0].escapeIndex = -1;
+	nodes[0].escapeIndex	= -1;
 
 	const float EPSILON = 0.001f;
-	nodes[0].bounds[0] = triangles[0].bounds[0] - EPSILON;
-	nodes[0].bounds[1] = triangles[0].bounds[1] - EPSILON;
-	nodes[0].bounds[2] = triangles[0].bounds[2] - EPSILON;
-	nodes[0].bounds[3] = triangles[0].bounds[3] + EPSILON;
-	nodes[0].bounds[4] = triangles[0].bounds[4] + EPSILON;
-	nodes[0].bounds[5] = triangles[0].bounds[5] + EPSILON;
+	nodes[0].bounds[0]	= triangles[0].bounds[0] - EPSILON;
+	nodes[0].bounds[1]	= triangles[0].bounds[1] - EPSILON;
+	nodes[0].bounds[2]	= triangles[0].bounds[2] - EPSILON;
+	nodes[0].bounds[3]	= triangles[0].bounds[3] + EPSILON;
+	nodes[0].bounds[4]	= triangles[0].bounds[4] + EPSILON;
+	nodes[0].bounds[5]	= triangles[0].bounds[5] + EPSILON;
 }
 
 // morton3D produces 30 bit codes, the radix sort can skip the top two bits
-#define LBVH_MORTON_BITS	30
+#define LBVH_MORTON_BITS 30
 
 /*
 ===============================================================================
@@ -374,10 +386,12 @@ __global__ void InitSingleLeafKernel(
 ===============================================================================
 */
 extern "C" size_t LBVHSortTempBytes( int numTriangles ) {
-	if ( numTriangles <= 1 ) return 0;
-	size_t bytes = 0;
+	if ( numTriangles <= 1 ) {
+		return 0;
+	}
+	size_t							bytes = 0;
 	cub::DoubleBuffer<unsigned int> keys( NULL, NULL );
-	cub::DoubleBuffer<int> vals( NULL, NULL );
+	cub::DoubleBuffer<int>			vals( NULL, NULL );
 	cub::DeviceRadixSort::SortPairs( NULL, bytes, keys, vals, numTriangles, 0, LBVH_MORTON_BITS );
 	return bytes;
 }
@@ -395,20 +409,21 @@ extern "C" size_t LBVHSortTempBytes( int numTriangles ) {
 
 extern "C" void LaunchBuildLBVH(
 	const ptTriangle_t *d_triangles,
-	int numTriangles,
-	ptBVHNode_t *d_bvhNodes,
-	int *d_triIndices,
-	unsigned int *d_mortonCodes,
-	unsigned int *d_mortonAlt,
-	int *d_sortedIndices,
-	void *d_sortTemp,
-	size_t sortTempBytes,
-	int *d_parents,
-	int *d_atomicCounters,
-	const float *sceneBounds,
-	cudaStream_t stream
-) {
-	if ( numTriangles <= 0 ) return;
+	int					numTriangles,
+	ptBVHNode_t		   *d_bvhNodes,
+	int				   *d_triIndices,
+	unsigned int	   *d_mortonCodes,
+	unsigned int	   *d_mortonAlt,
+	int				   *d_sortedIndices,
+	void			   *d_sortTemp,
+	size_t				sortTempBytes,
+	int				   *d_parents,
+	int				   *d_atomicCounters,
+	const float		   *sceneBounds,
+	cudaStream_t		stream ) {
+	if ( numTriangles <= 0 ) {
+		return;
+	}
 
 	// single triangle
 	if ( numTriangles == 1 ) {
@@ -425,23 +440,22 @@ extern "C" void LaunchBuildLBVH(
 		invExt[i] = ( ext > 1e-6f ) ? ( 1.0f / ext ) : 0.0f;
 	}
 
-	const int BLOCK = 256;
-	int grid = ( numTriangles + BLOCK - 1 ) / BLOCK;
-	int numInternalNodes = numTriangles - 1;
-	int numNodes = 2 * numTriangles - 1;
+	const int BLOCK			   = 256;
+	int		  grid			   = ( numTriangles + BLOCK - 1 ) / BLOCK;
+	int		  numInternalNodes = numTriangles - 1;
+	int		  numNodes		   = 2 * numTriangles - 1;
 
 	// morton codes
 	ComputeMortonCodesKernel<<<grid, BLOCK, 0, stream>>>(
 		d_triangles, numTriangles,
 		d_mortonCodes, d_sortedIndices,
 		sceneMin[0], sceneMin[1], sceneMin[2],
-		invExt[0], invExt[1], invExt[2]
-	);
+		invExt[0], invExt[1], invExt[2] );
 
 	// radix sort by Morton code on our stream, using the backend's persistent scratch
 	// buffer (thrust allocated and freed temporary storage on every build)
 	cub::DoubleBuffer<unsigned int> keys( d_mortonCodes, d_mortonAlt );
-	cub::DoubleBuffer<int> vals( d_sortedIndices, d_triIndices );
+	cub::DoubleBuffer<int>			vals( d_sortedIndices, d_triIndices );
 	cub::DeviceRadixSort::SortPairs( d_sortTemp, sortTempBytes, keys, vals, numTriangles, 0, LBVH_MORTON_BITS, stream );
 
 	const unsigned int *sortedCodes = keys.Current();
@@ -458,19 +472,16 @@ extern "C" void LaunchBuildLBVH(
 	// build radix tree topology
 	int treeGrid = ( numInternalNodes + BLOCK - 1 ) / BLOCK;
 	BuildRadixTreeKernel<<<treeGrid, BLOCK, 0, stream>>>(
-		sortedCodes, numTriangles, d_bvhNodes, d_parents
-	);
+		sortedCodes, numTriangles, d_bvhNodes, d_parents );
 
 	// initialize leaf nodes
 	InitLeafNodesKernel<<<grid, BLOCK, 0, stream>>>(
-		d_triangles, d_triIndices, d_bvhNodes, numTriangles
-	);
+		d_triangles, d_triIndices, d_bvhNodes, numTriangles );
 
 	const int nodeGrid = ( numNodes + BLOCK - 1 ) / BLOCK;
 	BuildEscapeLinksKernel<<<nodeGrid, BLOCK, 0, stream>>>( d_bvhNodes, d_parents, numNodes );
 
 	// bottom-up AABB propagation
 	ComputeNodeBoundsKernel<<<grid, BLOCK, 0, stream>>>(
-		d_bvhNodes, d_parents, d_atomicCounters, numTriangles
-	);
+		d_bvhNodes, d_parents, d_atomicCounters, numTriangles );
 }

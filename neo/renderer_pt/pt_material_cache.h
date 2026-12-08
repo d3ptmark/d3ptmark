@@ -22,12 +22,13 @@ public:
 	}
 
 	void BeginFrame() { nextReclaim = PT_DEFAULT_MATERIAL + 1; }
+
 	int Num() const { return slots.Num(); }
 
 	int Acquire( const void *material, unsigned int nameHash, bool animated,
 				 unsigned int regHash, int frame, bool &rebuild ) {
-		const int key = (int)(intptr_t)material;
-		int reusable = -1;
+		const int key	   = (int)(intptr_t)material;
+		int		  reusable = -1;
 		for ( int i = hash.First( key ); i >= 0; i = hash.Next( i ) ) {
 			slot_t &slot = slots[i];
 			if ( slot.material != material || slot.nameHash != nameHash ) {
@@ -35,7 +36,7 @@ public:
 			}
 			if ( slot.animated == animated && ( !animated || slot.regHash == regHash ) ) {
 				slot.frame = frame;
-				rebuild = false;
+				rebuild	   = false;
 				return i;
 			}
 			if ( reusable < 0 && slot.frame != frame ) {
@@ -67,16 +68,16 @@ public:
 
 private:
 	struct slot_t {
-		const void *	material;
-		unsigned int	nameHash;
-		unsigned int	regHash;
-		int				frame;
-		bool			animated;
+		const void	*material;
+		unsigned int nameHash;
+		unsigned int regHash;
+		int			 frame;
+		bool		 animated;
 	};
 
-	idList<slot_t>	slots;
-	idHashIndex		hash;
-	int				nextReclaim;
+	idList<slot_t> slots;
+	idHashIndex	   hash;
+	int			   nextReclaim;
 };
 
 #endif /* !__PT_MATERIAL_CACHE_H__ */

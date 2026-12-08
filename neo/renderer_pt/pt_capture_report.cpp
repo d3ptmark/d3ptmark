@@ -1,6 +1,6 @@
 // STL headers must come before idlib: idlib/Str.h redefines snprintf/vsnprintf
 // (use_idStr_snPrintf), which breaks the using-declarations in MSVC's <cstdio>.
-#include <atomic>	// no idlib/engine equivalent for the telemetry thread flags
+#include <atomic> // no idlib/engine equivalent for the telemetry thread flags
 #include <stdio.h>
 #include <time.h>
 
@@ -19,11 +19,11 @@
 #endif
 
 static idCVar r_ptCaptureReport( "r_ptCaptureReport", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL,
-	"write local settings, invocation and frame reports for PT captures and GL benchmarks" );
+								 "write local settings, invocation and frame reports for PT captures and GL benchmarks" );
 static idCVar r_ptCaptureTelemetry( "r_ptCaptureTelemetry", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL,
-	"sample GPU (NVML, Linux sysfs/fdinfo or Windows D3DKMT) and CPU sensors at approximately 1 Hz during renderer captures" );
+									"sample GPU (NVML, Linux sysfs/fdinfo or Windows D3DKMT) and CPU sensors at approximately 1 Hz during renderer captures" );
 static idCVar r_ptApplePowerSnapshot( "r_ptApplePowerSnapshot", "", CVAR_RENDERER,
-	"opt-in absolute path to an external Apple powermetrics collector snapshot; engine never invokes sudo" );
+									  "opt-in absolute path to an external Apple powermetrics collector snapshot; engine never invokes sudo" );
 
 /*
 ========================
@@ -60,10 +60,18 @@ PhaseIndex
 ========================
 */
 static int PhaseIndex( const char *phase ) {
-	if ( !idStr::Cmp( phase, "opengl" ) ) return 1;
-	if ( !idStr::Cmp( phase, "pathtrace" ) ) return 2;
-	if ( !idStr::Cmp( phase, "image_save" ) ) return 3;
-	if ( !idStr::Cmp( phase, "advance" ) ) return 4;
+	if ( !idStr::Cmp( phase, "opengl" ) ) {
+		return 1;
+	}
+	if ( !idStr::Cmp( phase, "pathtrace" ) ) {
+		return 2;
+	}
+	if ( !idStr::Cmp( phase, "image_save" ) ) {
+		return 3;
+	}
+	if ( !idStr::Cmp( phase, "advance" ) ) {
+		return 4;
+	}
 	return 0;
 }
 
@@ -78,29 +86,29 @@ static const char *PhaseName( int phase ) {
 }
 
 static struct {
-	bool active = false, failed = false, frameActive = false, sensorWarning = false;
-	bool framePathtrace = false;
-	bool openGL = false;
-	idFile *frames = NULL, *settings = NULL, *telemetry = NULL;
-	idStr directory, mode, source, command, sourceFingerprint, cpuModel, telemetryStatus;
-	idStr telemetrySource, telemetrySensors, telemetryFailure, telemetryUnavailable, telemetryProvenance;
-	idDict original, effective;
-	ptBackendDeviceInfo_t device = {};
-	bool haveDevice = false;
-	int requestedSpp = 0, startFrame = 0, endFrame = 0, rows = 0, sourceFrame = 0;
-	int captureBatch = 1;
-	int benchmarkPacing = -1;		// -1 not a benchmark, 0 capped at 30 Hz, 1 uncapped
-	int benchmarkSaveImages = -1;	// -1 not a benchmark, 0 no, 1 yes
-	int width = 0, height = 0, spp = 0, dispatches = 0;
-	double start = 0, frameStart = 0, sourceTime = 0;
-	time_t startedUnix = 0;
-	double gpu = 0, path = 0, denoise = 0, postprocess = 0, toneMap = 0;
-	double scene = 0, backend = 0, readback = 0, totalGpu = 0, totalWall = 0;
-	ptBackendStats_t lastStats = {};
-	std::atomic<int> phase{0}, telemetryFrame{0};
-	std::atomic<bool> stopTelemetry{false}, telemetryWriteFailed{false}, sensorError{false};
-	SDL_Thread *thread = NULL;
-	idGpuTelemetry *gpuTelemetry = NULL, *cpuTelemetry = NULL;
+	bool				  active = false, failed = false, frameActive = false, sensorWarning = false;
+	bool				  framePathtrace = false;
+	bool				  openGL		 = false;
+	idFile				 *frames = NULL, *settings = NULL, *telemetry = NULL;
+	idStr				  directory, mode, source, command, sourceFingerprint, cpuModel, telemetryStatus;
+	idStr				  telemetrySource, telemetrySensors, telemetryFailure, telemetryUnavailable;
+	idDict				  original, effective;
+	ptBackendDeviceInfo_t device	   = {};
+	bool				  haveDevice   = false;
+	int					  requestedSpp = 0, startFrame = 0, endFrame = 0, rows = 0, sourceFrame = 0;
+	int					  captureBatch		  = 1;
+	int					  benchmarkPacing	  = -1; // -1 not a benchmark, 0 capped at 30 Hz, 1 uncapped
+	int					  benchmarkSaveImages = -1; // -1 not a benchmark, 0 no, 1 yes
+	int					  width = 0, height = 0, spp = 0, dispatches = 0;
+	double				  start = 0, frameStart = 0, sourceTime = 0;
+	time_t				  startedUnix = 0;
+	double				  gpu = 0, path = 0, denoise = 0, postprocess = 0, toneMap = 0;
+	double				  scene = 0, backend = 0, readback = 0, totalGpu = 0, totalWall = 0;
+	ptBackendStats_t	  lastStats = {};
+	std::atomic<int>	  phase{ 0 }, telemetryFrame{ 0 };
+	std::atomic<bool>	  stopTelemetry{ false }, telemetryWriteFailed{ false }, sensorError{ false };
+	SDL_Thread			 *thread	   = NULL;
+	idGpuTelemetry		 *gpuTelemetry = NULL, *cpuTelemetry = NULL;
 } report;
 
 /*
@@ -109,17 +117,17 @@ Settings
 ========================
 */
 static idDict Settings() {
-	idDict result;
+	idDict		  result;
 	const idDict *all = cvarSystem->MoveCVarsToDict( -1 );
 	for ( int i = 0; i < all->GetNumKeyVals(); i++ ) {
-		const idKeyValue *kv = all->GetKeyVal( i );
-		const idStr &name = kv->GetKey();
+		const idKeyValue *kv   = all->GetKeyVal( i );
+		const idStr		 &name = kv->GetKey();
 		if ( ( report.openGL && !name.Icmpn( "r_", 2 ) ) || !name.Icmpn( "r_pt", 4 ) || !name.Icmpn( "r_screenshot", 12 )
-			|| !name.Icmp( "r_swapInterval" ) || !name.Icmp( "r_lightScale" )
-			|| !name.Icmp( "r_windowHighDPI" ) || !name.Icmp( "r_mode" )
-			|| !name.Icmp( "r_customWidth" ) || !name.Icmp( "r_customHeight" )
-			|| !name.Icmp( "r_fullscreen" ) || !name.Icmp( "r_fullscreenDesktop" )
-			|| !name.Icmp( "r_useSMP" ) || !name.Icmp( "com_fixedTic" ) || !name.Icmp( "g_stopTime" ) ) {
+			 || !name.Icmp( "r_swapInterval" ) || !name.Icmp( "r_lightScale" )
+			 || !name.Icmp( "r_windowHighDPI" ) || !name.Icmp( "r_mode" )
+			 || !name.Icmp( "r_customWidth" ) || !name.Icmp( "r_customHeight" )
+			 || !name.Icmp( "r_fullscreen" ) || !name.Icmp( "r_fullscreenDesktop" )
+			 || !name.Icmp( "r_useSMP" ) || !name.Icmp( "com_fixedTic" ) || !name.Icmp( "g_stopTime" ) ) {
 			result.Set( name, PT_ReportSensitiveName( name.c_str() ) ? "[redacted]" : kv->GetValue().c_str() );
 		}
 	}
@@ -135,7 +143,9 @@ static idStr DictJson( const idDict &dict ) {
 	idStr result = "{";
 	for ( int i = 0; i < dict.GetNumKeyVals(); i++ ) {
 		const idKeyValue *kv = dict.GetKeyVal( i );
-		if ( i ) result += ",";
+		if ( i ) {
+			result += ",";
+		}
 		result += "\n    " + PT_ReportJsonString( kv->GetKey().c_str() ) + ":" + PT_ReportJsonString( kv->GetValue().c_str() );
 	}
 	return result + "\n  }";
@@ -147,10 +157,12 @@ StartupJson
 ========================
 */
 static idStr StartupJson() {
-	const idStrList &args = Com_GetStartupArguments();
-	idStr result = "[";
+	const idStrList &args	= Com_GetStartupArguments();
+	idStr			 result = "[";
 	for ( int i = 0; i < args.Num(); i++ ) {
-		if ( i ) result += ",";
+		if ( i ) {
+			result += ",";
+		}
 		const bool redact = i > 0 && PT_ReportSensitiveName( args[i - 1].c_str() );
 		result += PT_ReportJsonString( redact ? idStr( "[redacted]" ) : PT_ReportRedactArgument( args[i] ) );
 	}
@@ -177,11 +189,11 @@ static bool Metadata( const char *status, const char *reason ) {
 		+ ",\n  \"build_time\":" + PT_ReportJsonString( __DATE__ " " __TIME__ )
 		+ ",\n  \"rendering_model\":" + PT_ReportJsonString( report.openGL ? "OpenGL" :
 #ifdef PT_PHYSICAL
-			"PT_PHYSICAL"
+																		   "PT_PHYSICAL"
 #else
-			"legacy"
+																		   "legacy"
 #endif
-		)
+															 )
 		+ ",\n  \"platform\":" + PT_ReportJsonString( D3_OSTYPE )
 		+ ",\n  \"cpu_model\":" + ( report.cpuModel.IsEmpty() ? "null" : PT_ReportJsonString( report.cpuModel.c_str() ) )
 		+ ",\n  \"system_ram_mb\":" + Number( Sys_GetSystemRam() )
@@ -211,12 +223,14 @@ static bool Metadata( const char *status, const char *reason ) {
 			+ ",\"multiprocessors\":" + Number( report.device.multiprocessors )
 			+ ",\"compute_major\":" + Number( report.device.computeMajor )
 			+ ",\"compute_minor\":" + Number( report.device.computeMinor ) + "}";
-	} else if ( report.openGL ) text += "{\"name\":" + PT_ReportJsonString( glConfig.renderer_string ? glConfig.renderer_string : "" ) + "}";
-	else text += "null";
+	} else if ( report.openGL ) {
+		text += "{\"name\":" + PT_ReportJsonString( glConfig.renderer_string ? glConfig.renderer_string : "" ) + "}";
+	} else {
+		text += "null";
+	}
 	text += ",\n  \"telemetry_status\":" + PT_ReportJsonString( report.telemetryStatus.c_str() )
 		+ ",\n  \"telemetry_source\":" + ( report.telemetrySource.IsEmpty() ? "null" : PT_ReportJsonString( report.telemetrySource.c_str() ) )
 		+ ",\n  \"telemetry_sensors\":" + PT_ReportJsonString( report.telemetrySensors.c_str() )
-		+ ",\n  \"telemetry_sensor_provenance\":{" + report.telemetryProvenance + "}"
 		+ ",\n  \"telemetry_unavailable_reason\":" + ( report.telemetryFailure.IsEmpty() ? "null" : PT_ReportJsonString( report.telemetryFailure.c_str() ) )
 		+ ",\n  \"telemetry_unavailable_sensors\":" + PT_ReportJsonString( report.telemetryUnavailable.c_str() )
 		+ ",\n  \"telemetry_interval_ms\":1000,\n  \"gpu_stage_timing\":" + ( report.openGL ? "false" : "true" )
@@ -233,16 +247,18 @@ static bool Metadata( const char *status, const char *reason ) {
 		+ ",\n  \"elapsed_s\":" + Number( ( Sys_MillisecondsPrecise() - report.start ) * 0.001 )
 		+ ",\n  \"settings_before\":" + DictJson( report.original )
 		+ ",\n  \"settings_effective\":" + DictJson( report.effective )
-		+ ",\n  \"timing_notes\":" + PT_ReportJsonString( report.openGL
-			? "GL timings are CPU-observed wall durations, not isolated GPU timings. screen_render_ms includes rendering and pre-swap framebuffer readback; image_save_ms includes encoding/write. frame_wall_ms includes playback pacing and capture overhead. GPU/PT-specific metrics are unavailable. Settings changes are recorded in settings.csv."
-			: "gpu_ms includes GPU tracing/denoising/postprocessing/tone mapping; backend_wall_ms includes scene build/upload, rendering, readback and PT blit. scene_ms and readback_ms are CPU-observed subsets. screen_render_ms is available for benchmark only. image_save_ms includes screenshot capture/encoding/write. Compute FPS excludes playback pacing; samples/s counts primary samples, not rays. Settings changes are recorded in settings.csv." ) + "\n}\n";
+		+ ",\n  \"timing_notes\":" + PT_ReportJsonString( report.openGL ? "GL timings are CPU-observed wall durations, not isolated GPU timings. screen_render_ms includes rendering and pre-swap framebuffer readback; image_save_ms includes encoding/write. frame_wall_ms includes playback pacing and capture overhead. GPU/PT-specific metrics are unavailable. Settings changes are recorded in settings.csv." : "gpu_ms includes GPU tracing/denoising/postprocessing/tone mapping; backend_wall_ms includes scene build/upload, rendering, readback and PT blit. scene_ms and readback_ms are CPU-observed subsets. screen_render_ms is available for benchmark only. image_save_ms includes screenshot capture/encoding/write. Compute FPS excludes playback pacing; samples/s counts primary samples, not rays. Settings changes are recorded in settings.csv." ) + "\n}\n";
 	const idStr temporary = report.directory + "/metadata.json.tmp";
-	idFile *file = fileSystem->OpenFileWrite( temporary );
-	if ( file ) file->ForceFlush();
+	idFile	   *file	  = fileSystem->OpenFileWrite( temporary );
+	if ( file ) {
+		file->ForceFlush();
+	}
 	const bool ok = Write( file, text );
-	if ( file ) fileSystem->CloseFile( file );
+	if ( file ) {
+		fileSystem->CloseFile( file );
+	}
 	const idStr from = fileSystem->RelativePathToOSPath( temporary, "fs_savepath" );
-	const idStr to = fileSystem->RelativePathToOSPath( report.directory + "/metadata.json", "fs_savepath" );
+	const idStr to	 = fileSystem->RelativePathToOSPath( report.directory + "/metadata.json", "fs_savepath" );
 #ifdef _WIN32
 	const bool replaced = ok && MoveFileExA( from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH );
 #else
@@ -262,7 +278,10 @@ TelemetryHeader
 */
 static idStr TelemetryHeader() {
 	idStr header = "elapsed_s,source_frame,phase";
-	for ( int i = 0; i < PT_GPU_SENSOR_COUNT; i++ ) { header += ","; header += ptGpuSensorColumns[i]; }
+	for ( int i = 0; i < PT_GPU_SENSOR_COUNT; i++ ) {
+		header += ",";
+		header += ptGpuSensorColumns[i];
+	}
 	return header + ",sensor_errors\n";
 }
 
@@ -275,20 +294,33 @@ static int SDLCALL TelemetryWorker( void * ) {
 	ptGpuTelemetrySample_t sample;
 	while ( !report.stopTelemetry.load() ) {
 		sample.Clear();
-		if ( report.gpuTelemetry ) report.gpuTelemetry->Sample( sample );
-		if ( report.cpuTelemetry ) report.cpuTelemetry->Sample( sample );
-		if ( !sample.errors.IsEmpty() ) report.sensorError.store( true );
+		if ( report.gpuTelemetry ) {
+			report.gpuTelemetry->Sample( sample );
+		}
+		if ( report.cpuTelemetry ) {
+			report.cpuTelemetry->Sample( sample );
+		}
+		if ( !sample.errors.IsEmpty() ) {
+			report.sensorError.store( true );
+		}
 		const double elapsed = ( Sys_MillisecondsPrecise() - report.start ) * 0.001;
-		idStr row = Number( elapsed ) + "," + Number( report.telemetryFrame.load() ) + ","
+		idStr		 row	 = Number( elapsed ) + "," + Number( report.telemetryFrame.load() ) + ","
 			+ PhaseName( report.phase.load() );
 		for ( int i = 0; i < PT_GPU_SENSOR_COUNT; i++ ) {
 			row += ",";
-			if ( !sample.valid[i] ) continue;
+			if ( !sample.valid[i] ) {
+				continue;
+			}
 			row += i == PT_GPU_CLOCK_LIMIT_REASONS ? idStr::Format( "%llu", (unsigned long long)sample.value[i] ) : Number( sample.value[i] );
 		}
 		row += "," + PT_ReportCsvString( sample.errors ) + "\n";
-		if ( !Write( report.telemetry, row ) ) { report.telemetryWriteFailed.store( true ); break; }
-		for ( int i = 0; i < 10 && !report.stopTelemetry.load(); i++ ) SDL_Delay( 100 );
+		if ( !Write( report.telemetry, row ) ) {
+			report.telemetryWriteFailed.store( true );
+			break;
+		}
+		for ( int i = 0; i < 10 && !report.stopTelemetry.load(); i++ ) {
+			SDL_Delay( 100 );
+		}
 	}
 	return 0;
 }
@@ -299,8 +331,12 @@ AppendItem
 ========================
 */
 static void AppendItem( idStr &list, const char *separator, const idStr &item ) {
-	if ( item.IsEmpty() ) return;
-	if ( !list.IsEmpty() ) list += separator;
+	if ( item.IsEmpty() ) {
+		return;
+	}
+	if ( !list.IsEmpty() ) {
+		list += separator;
+	}
 	list += item;
 }
 
@@ -326,47 +362,48 @@ static void StartTelemetry() {
 	report.telemetrySensors.Clear();
 	report.telemetryFailure.Clear();
 	report.telemetryUnavailable.Clear();
-	report.telemetryProvenance.Clear();
 	report.stopTelemetry.store( false );
 	report.telemetryWriteFailed.store( false );
 	report.sensorError.store( false );
-	if ( !r_ptCaptureTelemetry.GetBool() ) return;
+	if ( !r_ptCaptureTelemetry.GetBool() ) {
+		return;
+	}
 	report.telemetryStatus = "unavailable";
 
 	// match by the backend's PCI address; GL benchmarks only know the GL renderer/vendor
 	ptGpuTelemetryTarget_t target;
 	if ( report.haveDevice ) {
-		target.name = report.device.name;
+		target.name		= report.device.name;
 		target.pciBusId = report.device.pciBusId;
 		target.vendorId = report.device.vendorId ? report.device.vendorId : PT_GPU_VendorFromName( report.device.name );
 	} else if ( report.openGL ) {
 		const char *renderer = glConfig.renderer_string ? glConfig.renderer_string : "";
-		const char *vendor = glConfig.vendor_string ? glConfig.vendor_string : "";
-		target.name = renderer;
-		target.vendorId = PT_GPU_VendorFromName( idStr( vendor ) + " " + renderer );
+		const char *vendor	 = glConfig.vendor_string ? glConfig.vendor_string : "";
+		target.name			 = renderer;
+		target.vendorId		 = PT_GPU_VendorFromName( idStr( vendor ) + " " + renderer );
 	}
 	idStr failure;
 	if ( target.name.IsEmpty() && target.pciBusId.IsEmpty() ) {
 		AppendItem( report.telemetryFailure, "; ", idStr( "gpu: device unknown" ) );
 	} else {
 		report.gpuTelemetry = PT_GPU_OpenTelemetry( target, failure, r_ptApplePowerSnapshot.GetString() );
-		if ( !report.gpuTelemetry ) AppendItem( report.telemetryFailure, "; ", "gpu: " + failure );
+		if ( !report.gpuTelemetry ) {
+			AppendItem( report.telemetryFailure, "; ", "gpu: " + failure );
+		}
 	}
 	report.cpuTelemetry = PT_CPU_OpenTelemetry( failure );
-	if ( !report.cpuTelemetry ) AppendItem( report.telemetryFailure, "; ", "cpu: " + failure );
+	if ( !report.cpuTelemetry ) {
+		AppendItem( report.telemetryFailure, "; ", "cpu: " + failure );
+	}
 
 	idGpuTelemetry *const providers[2] = { report.gpuTelemetry, report.cpuTelemetry };
 	for ( int i = 0; i < 2; i++ ) {
-		if ( !providers[i] ) continue;
+		if ( !providers[i] ) {
+			continue;
+		}
 		AppendItem( report.telemetrySource, "+", providers[i]->Source() );
 		AppendItem( report.telemetrySensors, ",", PT_GPU_OfferedSensors( *providers[i] ) );
 		AppendItem( report.telemetryUnavailable, ";", providers[i]->Unavailable() );
-		for ( int j = 0; j < PT_GPU_SENSOR_COUNT; j++ ) {
-			const char *provenance = providers[i]->Provenance( (ptGpuSensor_t)j );
-			if ( !provenance[0] ) continue;
-			AppendItem( report.telemetryProvenance, ",",
-				PT_ReportJsonString( ptGpuSensorColumns[j] ) + ":" + PT_ReportJsonString( provenance ) );
-		}
 	}
 	if ( !report.telemetryUnavailable.IsEmpty() ) {
 		common->Printf( "[ptreport] telemetry sensors not available: %s\n", report.telemetryUnavailable.c_str() );
@@ -392,7 +429,7 @@ static void StartTelemetry() {
 		report.telemetrySensors.Clear();
 	}
 	common->Warning( "telemetry unavailable for this capture (%s); rendering and frame reporting continue",
-		report.telemetryFailure.c_str() );
+					 report.telemetryFailure.c_str() );
 }
 
 /*
@@ -402,7 +439,10 @@ StopTelemetry
 */
 static void StopTelemetry() {
 	report.stopTelemetry.store( true );
-	if ( report.thread ) { SDL_WaitThread( report.thread, NULL ); report.thread = NULL; }
+	if ( report.thread ) {
+		SDL_WaitThread( report.thread, NULL );
+		report.thread = NULL;
+	}
 	if ( report.telemetryWriteFailed.load() ) {
 		report.telemetryStatus = "write_error";
 		common->Warning( "PT telemetry write failed; partial telemetry retained" );
@@ -417,7 +457,9 @@ static void StopTelemetry() {
 R_PT_ReportActive
 ========================
 */
-bool R_PT_ReportActive() { return report.active; }
+bool R_PT_ReportActive() {
+	return report.active;
+}
 
 /*
 ========================
@@ -425,18 +467,30 @@ R_PT_ReportBenchmarkOptions
 ========================
 */
 void R_PT_ReportBenchmarkOptions( bool uncapped, bool saveImages ) {
-	report.benchmarkPacing = uncapped ? 1 : 0;
+	report.benchmarkPacing	   = uncapped ? 1 : 0;
 	report.benchmarkSaveImages = saveImages ? 1 : 0;
 }
-const char *R_PT_ReportDirectory() { return report.active ? report.directory.c_str() : NULL; }
 
+const char *R_PT_ReportDirectory() {
+	return report.active ? report.directory.c_str() : NULL;
+}
+
+/*
+========================
+R_PT_ReportSettings
+========================
+*/
 void R_PT_ReportSettings() {
-	if ( !report.active ) return;
+	if ( !report.active ) {
+		return;
+	}
 	const idDict current = Settings();
 	for ( int i = 0; i < current.GetNumKeyVals(); i++ ) {
-		const idKeyValue *kv = current.GetKeyVal( i );
+		const idKeyValue *kv  = current.GetKeyVal( i );
 		const idKeyValue *old = report.effective.FindKey( kv->GetKey() );
-		if ( old && old->GetValue() == kv->GetValue() ) continue;
+		if ( old && old->GetValue() == kv->GetValue() ) {
+			continue;
+		}
 		const idStr row = Number( ( Sys_MillisecondsPrecise() - report.start ) * 0.001 ) + ","
 			+ PhaseName( report.phase.load() ) + "," + PT_ReportCsvString( kv->GetKey().c_str() )
 			+ "," + PT_ReportCsvString( kv->GetValue().c_str() ) + "\n";
@@ -459,44 +513,65 @@ bool R_PT_ReportBegin( const idCmdArgs &args, const char *mode, const char *sour
 		common->Warning( "A PT capture report is already active" );
 		return false;
 	}
-	if ( !r_ptCaptureReport.GetBool() ) return true;
-	report.openGL = idStr::Icmp( mode, "glbenchmark" ) == 0;
+	if ( !r_ptCaptureReport.GetBool() ) {
+		return true;
+	}
+	report.openGL	   = idStr::Icmp( mode, "glbenchmark" ) == 0;
 	const idStr parent = report.openGL ? "screenshots/glreports/benchmark" : idStr( "screenshots/ptreports/" ) + mode;
-	idFileList *dirs = fileSystem->ListFiles( parent, "/" );
-	bool found = false;
+	idFileList *dirs   = fileSystem->ListFiles( parent, "/" );
+	bool		found  = false;
 	for ( int i = 1; i <= 99999; i++ ) {
 		const idStr name = va( "run_%05d", i );
-		if ( dirs->GetList().FindIndex( name ) < 0 ) { report.directory = parent + "/" + name; found = true; break; }
+		if ( dirs->GetList().FindIndex( name ) < 0 ) {
+			report.directory = parent + "/" + name;
+			found			 = true;
+			break;
+		}
 	}
 	fileSystem->FreeFileList( dirs );
-	if ( !found ) { common->Warning( "No free PT capture report directory" ); return false; }
+	if ( !found ) {
+		common->Warning( "No free PT capture report directory" );
+		return false;
+	}
 	report.failed = report.frameActive = report.sensorWarning = false;
-	report.telemetryStatus = "not_started";
+	report.telemetryStatus									  = "not_started";
 	report.telemetryWriteFailed.store( false );
 	report.sensorError.store( false );
-	report.mode = report.openGL ? "benchmark" : mode; report.source = source;
+	report.mode	  = report.openGL ? "benchmark" : mode;
+	report.source = source;
 	idStr command;
 	for ( int i = 0; i < args.Argc(); ++i ) {
-		if ( i ) command += " ";
+		if ( i ) {
+			command += " ";
+		}
 		const bool redact = i > 0 && PT_ReportSensitiveName( args.Argv( i - 1 ) );
 		command += PT_ReportJsonString( redact ? idStr( "[redacted]" ) : PT_ReportRedactArgument( args.Argv( i ) ) );
 	}
-	report.command = command;
-	report.requestedSpp = requestedSpp; report.startFrame = startFrame; report.endFrame = endFrame;
+	report.command		   = command;
+	report.requestedSpp	   = requestedSpp;
+	report.startFrame	   = startFrame;
+	report.endFrame		   = endFrame;
 	report.benchmarkPacing = report.benchmarkSaveImages = -1;
-	report.captureBatch = report.openGL ? 1 : PT_BenchmarkBatchSize( requestedSpp, cvarSystem->GetCVarInteger( "r_ptSamplesPerPixel" ) );
-	report.rows = 0; report.totalGpu = report.totalWall = 0; report.start = Sys_MillisecondsPrecise();
-	report.startedUnix = time( NULL );
-	report.phase.store( 0 ); report.telemetryFrame.store( startFrame );
-	report.original = Settings(); report.effective.Clear();
-	report.sourceFingerprint.Clear(); report.cpuModel.Clear();
+	report.captureBatch									= report.openGL ? 1 : PT_BenchmarkBatchSize( requestedSpp, cvarSystem->GetCVarInteger( "r_ptSamplesPerPixel" ) );
+	report.rows											= 0;
+	report.totalGpu = report.totalWall = 0;
+	report.start					   = Sys_MillisecondsPrecise();
+	report.startedUnix				   = time( NULL );
+	report.phase.store( 0 );
+	report.telemetryFrame.store( startFrame );
+	report.original = Settings();
+	report.effective.Clear();
+	report.sourceFingerprint.Clear();
+	report.cpuModel.Clear();
 #ifdef __linux__
 	// /proc files report a zero size, so idFile cannot read them
 	if ( FILE *cpu = fopen( "/proc/cpuinfo", "r" ) ) {
 		char text[512];
 		while ( fgets( text, sizeof( text ), cpu ) ) {
 			const char *colon = strchr( text, ':' );
-			if ( idStr::Cmpn( text, "model name", 10 ) != 0 || !colon ) continue;
+			if ( idStr::Cmpn( text, "model name", 10 ) != 0 || !colon ) {
+				continue;
+			}
 			report.cpuModel = colon + 1;
 			report.cpuModel.StripLeading( ' ' );
 			report.cpuModel.StripTrailingWhitespace();
@@ -507,37 +582,53 @@ bool R_PT_ReportBegin( const idCmdArgs &args, const char *mode, const char *sour
 #endif
 	report.haveDevice = false;
 #ifdef HAVE_PATHTRACER
-	if ( !report.openGL ) report.haveDevice = R_PT_GetDeviceInfo( report.device );
+	if ( !report.openGL ) {
+		report.haveDevice = R_PT_GetDeviceInfo( report.device );
+	}
 #endif
-	if ( !report.haveDevice && !report.openGL ) common->Warning( "PT capture GPU information unavailable" );
+	if ( !report.haveDevice && !report.openGL ) {
+		common->Warning( "PT capture GPU information unavailable" );
+	}
 	if ( !report.mode.Icmp( "benchmark" ) || report.openGL ) {
 		idFile *demo = fileSystem->OpenFileRead( source );
 		if ( demo ) {
 			uint64_t hash = 14695981039346656037ULL;
-			byte bytes[65536];
-			int count;
+			byte	 bytes[65536];
+			int		 count;
 			while ( ( count = demo->Read( bytes, sizeof( bytes ) ) ) > 0 ) {
-				for ( int i = 0; i < count; i++ ) { hash ^= bytes[i]; hash *= 1099511628211ULL; }
+				for ( int i = 0; i < count; i++ ) {
+					hash ^= bytes[i];
+					hash *= 1099511628211ULL;
+				}
 			}
 			fileSystem->CloseFile( demo );
-			if ( count < 0 ) common->Warning( "PT capture demo fingerprint read failed" );
-			else report.sourceFingerprint = idStr::Format( "%llx", (unsigned long long)hash );
-		} else common->Warning( "PT capture demo fingerprint unavailable" );
+			if ( count < 0 ) {
+				common->Warning( "PT capture demo fingerprint read failed" );
+			} else {
+				report.sourceFingerprint = idStr::Format( "%llx", (unsigned long long)hash );
+			}
+		} else {
+			common->Warning( "PT capture demo fingerprint unavailable" );
+		}
 	}
-	report.frames = fileSystem->OpenFileWrite( report.directory + "/frames.csv" );
-	report.settings = fileSystem->OpenFileWrite( report.directory + "/settings.csv" );
-	report.telemetry = fileSystem->OpenFileWrite( report.directory + "/telemetry.csv" );
+	report.frames		   = fileSystem->OpenFileWrite( report.directory + "/frames.csv" );
+	report.settings		   = fileSystem->OpenFileWrite( report.directory + "/settings.csv" );
+	report.telemetry	   = fileSystem->OpenFileWrite( report.directory + "/telemetry.csv" );
 	idFile *const files[3] = { report.frames, report.settings, report.telemetry };
 	for ( int i = 0; i < 3; i++ ) {
-		if ( files[i] ) files[i]->ForceFlush();
+		if ( files[i] ) {
+			files[i]->ForceFlush();
+		}
 	}
-	report.active = true;
+	report.active	   = true;
 	const bool headers = Write( report.frames, "frame,source_frame,source_time_s,phase,spp,dispatches,trace_width,trace_height,image_width,image_height,gpu_ms,tracing_ms,denoising_ms,postprocess_ms,tonemap_ms,scene_ms,backend_wall_ms,readback_ms,screen_render_ms,image_save_ms,frame_wall_ms,compute_fps,end_to_end_fps,primary_samples_per_s,triangles,lights,backend_memory_bytes,image_file\n" )
 		&& Write( report.settings, "elapsed_s,phase,key,value\n" )
 		&& Write( report.telemetry, TelemetryHeader() );
 	if ( !headers ) {
 		common->Warning( "PT capture report files could not be opened/written" );
-		report.failed = true; R_PT_ReportEnd( false, "report_open_failed" ); return false;
+		report.failed = true;
+		R_PT_ReportEnd( false, "report_open_failed" );
+		return false;
 	}
 	common->Printf( "[ptreport] %s/ (local files only)\n", report.directory.c_str() );
 	for ( int i = 0; i < report.original.GetNumKeyVals(); i++ ) {
@@ -547,7 +638,9 @@ bool R_PT_ReportBegin( const idCmdArgs &args, const char *mode, const char *sour
 	StartTelemetry();
 	R_PT_ReportSettings();
 	if ( !Metadata( "running", "" ) || report.failed ) {
-		report.failed = true; R_PT_ReportEnd( false, "report_metadata_failed" ); return false;
+		report.failed = true;
+		R_PT_ReportEnd( false, "report_metadata_failed" );
+		return false;
 	}
 	return true;
 }
@@ -558,7 +651,9 @@ R_PT_ReportPhase
 ========================
 */
 void R_PT_ReportPhase( const char *phase ) {
-	if ( report.active ) report.phase.store( PhaseIndex( phase ) );
+	if ( report.active ) {
+		report.phase.store( PhaseIndex( phase ) );
+	}
 }
 
 /*
@@ -567,23 +662,29 @@ R_PT_ReportFrameBegin
 ========================
 */
 void R_PT_ReportFrameBegin( int sourceFrame, double sourceTimeSeconds, const char *phase ) {
-	if ( !report.active ) return;
+	if ( !report.active ) {
+		return;
+	}
 	if ( report.frameActive ) {
 		report.failed = true;
 		common->Warning( "PT capture report frame started before the preceding frame was completed" );
 		return;
 	}
-	report.frameActive = true;
+	report.frameActive	  = true;
 	report.framePathtrace = PhaseIndex( phase ) == 2;
-	report.sourceFrame = sourceFrame; report.sourceTime = sourceTimeSeconds;
-	report.telemetryFrame.store( sourceFrame ); R_PT_ReportPhase( phase );
+	report.sourceFrame	  = sourceFrame;
+	report.sourceTime	  = sourceTimeSeconds;
+	report.telemetryFrame.store( sourceFrame );
+	R_PT_ReportPhase( phase );
 	report.frameStart = Sys_MillisecondsPrecise();
 	report.gpu = report.path = report.denoise = report.postprocess = report.toneMap = 0;
 	report.scene = report.backend = report.readback = 0;
 	report.width = report.height = report.spp = report.dispatches = 0;
-	report.lastStats = {};
+	report.lastStats											  = {};
 	R_PT_ReportSettings();
-	if ( report.rows == 0 && !Metadata( "running", "" ) ) report.failed = true;
+	if ( report.rows == 0 && !Metadata( "running", "" ) ) {
+		report.failed = true;
+	}
 }
 
 /*
@@ -592,14 +693,23 @@ R_PT_ReportRendered
 ========================
 */
 void R_PT_ReportRendered( const ptRenderParams_t &params, const ptBackendStats_t &stats,
-	double sceneMilliseconds, double backendMilliseconds, double readbackMilliseconds ) {
-	if ( !report.active || !report.frameActive ) return;
+						  double sceneMilliseconds, double backendMilliseconds, double readbackMilliseconds ) {
+	if ( !report.active || !report.frameActive ) {
+		return;
+	}
 	R_PT_ReportSettings();
-	report.width = params.width; report.height = params.height;
-	report.spp += params.samplesPerPixel; report.dispatches++;
-	report.gpu += stats.traceMs; report.path += stats.pathMs; report.denoise += stats.denoiseMs;
-	report.postprocess += stats.postprocessMs; report.toneMap += stats.toneMapMs;
-	report.scene += sceneMilliseconds; report.backend += backendMilliseconds; report.readback += readbackMilliseconds;
+	report.width  = params.width;
+	report.height = params.height;
+	report.spp += params.samplesPerPixel;
+	report.dispatches++;
+	report.gpu += stats.traceMs;
+	report.path += stats.pathMs;
+	report.denoise += stats.denoiseMs;
+	report.postprocess += stats.postprocessMs;
+	report.toneMap += stats.toneMapMs;
+	report.scene += sceneMilliseconds;
+	report.backend += backendMilliseconds;
+	report.readback += readbackMilliseconds;
 	report.lastStats = stats;
 }
 
@@ -609,25 +719,32 @@ R_PT_ReportFrameEnd
 ========================
 */
 bool R_PT_ReportFrameEnd( const char *image, int imageWidth, int imageHeight, double imageMilliseconds, double screenMilliseconds ) {
-	if ( !report.active ) return true;
+	if ( !report.active ) {
+		return true;
+	}
 	if ( !report.frameActive ) {
 		report.failed = true;
 		common->Warning( "PT capture report frame ended without a matching frame start" );
 		return false;
 	}
-	if ( report.failed ) return false;
+	if ( report.failed ) {
+		return false;
+	}
 	if ( report.framePathtrace ? ( report.dispatches == 0 || report.spp != report.requestedSpp ) : report.dispatches != 0 ) {
 		report.failed = true;
 		common->Warning( "PT capture report expected %d spp, received %d in %d dispatches",
-			report.requestedSpp, report.spp, report.dispatches );
+						 report.requestedSpp, report.spp, report.dispatches );
 		return false;
 	}
 	const double wall = Sys_MillisecondsPrecise() - report.frameStart;
-	const bool pt = report.dispatches > 0;
-	if ( !pt ) { report.width = imageWidth; report.height = imageHeight; }
-	const idStr gpu = pt ? Number( report.gpu ) : idStr();
+	const bool	 pt	  = report.dispatches > 0;
+	if ( !pt ) {
+		report.width  = imageWidth;
+		report.height = imageHeight;
+	}
+	const idStr	 gpu		= pt ? Number( report.gpu ) : idStr();
 	const double computeFps = report.gpu > 0 ? 1000.0 / report.gpu : 0;
-	idStr row = Integer( report.rows + 1 ) + "," + Integer( report.sourceFrame ) + "," + Number( report.sourceTime )
+	idStr		 row		= Integer( report.rows + 1 ) + "," + Integer( report.sourceFrame ) + "," + Number( report.sourceTime )
 		+ "," + ( pt ? "pathtrace" : "opengl" ) + "," + Integer( report.spp ) + "," + Integer( report.dispatches )
 		+ "," + Integer( report.width ) + "," + Integer( report.height ) + "," + Integer( imageWidth ) + "," + Integer( imageHeight )
 		+ "," + gpu + "," + ( pt ? Number( report.path ) : "" ) + "," + ( pt ? Number( report.denoise ) : "" )
@@ -641,9 +758,13 @@ bool R_PT_ReportFrameEnd( const char *image, int imageWidth, int imageHeight, do
 		+ "," + ( pt ? Integer( report.lastStats.numLights ) : idStr() )
 		+ "," + ( pt ? idStr::Format( "%llu", (unsigned long long)report.lastStats.deviceBytes ) : idStr() ) + "," + PT_ReportCsvString( image ) + "\n";
 	if ( !Write( report.frames, row ) ) {
-		report.failed = true; common->Warning( "PT capture frame report write failed" ); return false;
+		report.failed = true;
+		common->Warning( "PT capture frame report write failed" );
+		return false;
 	}
-	report.rows++; report.totalGpu += report.gpu; report.totalWall += wall;
+	report.rows++;
+	report.totalGpu += report.gpu;
+	report.totalWall += wall;
 	report.frameActive = false;
 	return true;
 }
@@ -654,7 +775,9 @@ R_PT_ReportTick
 ========================
 */
 void R_PT_ReportTick() {
-	if ( !report.active ) return;
+	if ( !report.active ) {
+		return;
+	}
 	if ( !report.sensorWarning && report.sensorError.load() ) {
 		report.sensorWarning = true;
 		common->Warning( "Some GPU telemetry sensors are unavailable; see telemetry.csv sensor_errors" );
@@ -667,13 +790,21 @@ R_PT_ReportEnd
 ========================
 */
 void R_PT_ReportEnd( bool completed, const char *reason ) {
-	if ( !report.active ) return;
-	if ( report.settings && !report.failed ) R_PT_ReportSettings();
+	if ( !report.active ) {
+		return;
+	}
+	if ( report.settings && !report.failed ) {
+		R_PT_ReportSettings();
+	}
 	StopTelemetry();
-	if ( !Metadata( report.failed ? "report_error" : ( completed ? "completed" : "aborted" ), reason ) ) report.failed = true;
+	if ( !Metadata( report.failed ? "report_error" : ( completed ? "completed" : "aborted" ), reason ) ) {
+		report.failed = true;
+	}
 	idFile *const files[3] = { report.frames, report.settings, report.telemetry };
 	for ( int i = 0; i < 3; i++ ) {
-		if ( files[i] ) fileSystem->CloseFile( files[i] );
+		if ( files[i] ) {
+			fileSystem->CloseFile( files[i] );
+		}
 	}
 	report.frames = report.settings = report.telemetry = NULL;
 	report.original.Clear();

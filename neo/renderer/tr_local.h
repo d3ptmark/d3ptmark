@@ -111,6 +111,24 @@ SURFACES
 static const int	DSF_VIEW_INSIDE_SHADOW	= 1;
 static const int	DSF_SOFT_PARTICLE		= 2; // #3878 - soft particles
 
+#ifdef HAVE_PATHTRACER
+// Frontend-owned metadata. Backend identity pointers are comparison-only:
+// entity definitions and their cached models may be mutated by the frontend.
+struct ptDrawSurfMotion_t {
+	unsigned int entityGeneration;
+	const void *model;
+	const void *geometry;
+	const void *ambientSurface;
+	const void *material;
+	const void *geometryOwner;
+	const void *topologySource;
+	bool staticWorld;
+	bool noShadow;
+	bool residentGeometry;
+	bool materialDeform;
+};
+#endif
+
 typedef struct drawSurf_s {
 	const srfTriangles_t	*geo;
 	const struct viewEntity_s *space;
@@ -123,6 +141,9 @@ typedef struct drawSurf_s {
 	struct vertCache_s		*dynamicTexCoords;	// float * in vertex cache memory
 	// specular directions for non vertex program cards, skybox texcoords, etc
 	float					particle_radius;	// The radius of individual quads for soft particles #3878
+#ifdef HAVE_PATHTRACER
+	ptDrawSurfMotion_t		pathTracerMotion;
+#endif
 } drawSurf_t;
 
 
@@ -253,6 +274,7 @@ public:
 	virtual void			RemoveDecals();
 
 	renderEntity_t			parms;
+	unsigned int			pathTracerGeneration;	// lifetime identity; 0 disables motion correspondence
 
 	float					modelMatrix[16];		// this is just a rearrangement of parms.axis and parms.origin
 

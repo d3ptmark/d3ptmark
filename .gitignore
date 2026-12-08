@@ -17,3 +17,7 @@
 /.vs*
 
 /neo/CMakeSettings.json
+
+# Local regression tests
+/neo/renderer_pt/tests/
+/neo/sound/tests/

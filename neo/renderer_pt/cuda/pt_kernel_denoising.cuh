@@ -45,9 +45,15 @@ PT_DenoiseVolumeLayer
 ========================
 */
 __device__ inline int PT_DenoiseVolumeLayer( const ptCudaDenoiseGuide_t &guide ) {
-	if ( guide.coverage == PT_DENOISE_TRANSPARENT ) return 1;
-	if ( guide.coverage == PT_DENOISE_OVERLAY ) return 2;
-	if ( guide.coverage == PT_DENOISE_MIXED && guide.depth <= 0.0f ) return 3;
+	if ( guide.coverage == PT_DENOISE_TRANSPARENT ) {
+		return 1;
+	}
+	if ( guide.coverage == PT_DENOISE_OVERLAY ) {
+		return 2;
+	}
+	if ( guide.coverage == PT_DENOISE_MIXED && guide.depth <= 0.0f ) {
+		return 3;
+	}
 	return 0;
 }
 
@@ -58,10 +64,90 @@ PT_DenoiseSameSurface
 */
 __device__ inline bool PT_DenoiseSameSurface( const ptCudaDenoiseGuide_t &a, const ptCudaDenoiseGuide_t &b, int signal = 0 ) {
 	const float depthA = PT_DenoiseDepth( a, signal ), depthB = PT_DenoiseDepth( b, signal );
-	if ( signal == 2 && depthA <= 0.0f ) return depthB <= 0.0f && a.coverage == PT_DENOISE_MISS && b.coverage == PT_DENOISE_MISS;
-	return depthB > 0.0f && fabsf( depthA - depthB ) < fmaxf( 0.01f, depthA * 0.02f )
-		&& ( signal != 2 || PT_DenoiseVolumeLayer( a ) == PT_DenoiseVolumeLayer( b ) )
-		&& ( signal == 2 || PT_DenoiseNormalDot( a, b ) > 0.9f );
+	if ( signal == 2 && depthA <= 0.0f ) {
+		return depthB <= 0.0f && a.coverage == PT_DENOISE_MISS && b.coverage == PT_DENOISE_MISS;
+	}
+	if ( !( depthA > 0.0f ) || !( depthB > 0.0f ) || !isfinite( depthA ) || !isfinite( depthB ) ) {
+		return false;
+	}
+	if ( signal == 2 ) {
+		if ( PT_DenoiseVolumeLayer( a ) != PT_DenoiseVolumeLayer( b ) ) {
+			return false;
+		}
+		for ( int c = 0; c < 3; c++ ) {
+			if ( !isfinite( a.position[c] ) || !isfinite( b.position[c] )
+				 || !isfinite( a.normal[c] ) || !isfinite( b.normal[c] ) ) {
+				return false;
+			}
+		}
+		if ( fabsf( depthA - depthB ) < fmaxf( 0.01f, depthA * 0.02f ) ) {
+			return true;
+		}
+		// A known first layer may be sloped, especially at low resolution and wide FOV.
+		if ( !( a.volumeDepth > 0.0f ) || !( b.volumeDepth > 0.0f ) ) {
+			return false;
+		}
+	} else if ( a.materialIndex != b.materialIndex || a.surfaceId != b.surfaceId ) {
+		return false;
+	}
+	if ( !( PT_DenoiseNormalDot( a, b ) > 0.9f ) ) {
+		return false;
+	}
+	// Spatial neighbors on a sloped plane need not have similar camera depth.
+	// Test both tangent planes instead; temporal disocclusion keeps its own stricter checks.
+	float planeA = 0.0f, planeB = 0.0f;
+	for ( int c = 0; c < 3; c++ ) {
+		if ( !isfinite( a.position[c] ) || !isfinite( b.position[c] )
+			 || !isfinite( a.normal[c] ) || !isfinite( b.normal[c] ) ) {
+			return false;
+		}
+		const float delta = b.position[c] - a.position[c];
+		planeA += delta * a.normal[c];
+		planeB += delta * b.normal[c];
+	}
+	const float tolerance = fmaxf( 0.01f, fminf( depthA, depthB ) * 0.002f );
+	return isfinite( planeA ) && isfinite( planeB ) && fabsf( planeA ) <= tolerance && fabsf( planeB ) <= tolerance;
+}
+
+struct ptDenoiseReprojection_t {
+	float delta[3];
+	float position[3], normal[3];
+	float depth, x, y, footprint, depthTolerance;
+};
+
+__device__ inline bool PT_DenoiseReproject( const ptCudaDenoiseGuide_t &guide, const ptRenderParams_t &params,
+											const ptRenderParams_t &previousParams, ptDenoiseReprojection_t &projection, int signal ) {
+	float horizontal = 0.0f, vertical = 0.0f;
+	projection.depth = 0.0f;
+	for ( int c = 0; c < 3; c++ ) {
+		// Fog is camera-space history, not attached to the moving receiver.
+		projection.position[c] = signal != 2 && guide.motionValid ? guide.previousPosition[c] : guide.position[c];
+		projection.normal[c]   = signal != 2 && guide.motionValid ? guide.previousNormal[c] : guide.normal[c];
+		if ( !isfinite( guide.position[c] ) || !isfinite( guide.normal[c] ) || !isfinite( previousParams.camPos[c] )
+			 || !isfinite( projection.position[c] ) || !isfinite( projection.normal[c] )
+			 || !isfinite( previousParams.camForward[c] ) || !isfinite( previousParams.camRight[c] ) || !isfinite( previousParams.camUp[c] ) ) {
+			return false;
+		}
+		projection.delta[c] = projection.position[c] - previousParams.camPos[c];
+		projection.depth += projection.delta[c] * previousParams.camForward[c];
+		horizontal += projection.delta[c] * previousParams.camRight[c];
+		vertical += projection.delta[c] * previousParams.camUp[c];
+	}
+	const float tanX = tanf( previousParams.fovX * PT_PI / 360.0f );
+	const float tanY = tanf( previousParams.fovY * PT_PI / 360.0f );
+	if ( !isfinite( projection.depth ) || !isfinite( tanX ) || !isfinite( tanY )
+		 || projection.depth <= 0.0f || tanX <= 1e-6f || tanY <= 1e-6f ) {
+		return false;
+	}
+	projection.footprint = 2.0f * projection.depth * fmaxf( tanX / params.width, tanY / params.height );
+	float facing		 = 0.0f;
+	for ( int c = 0; c < 3; c++ ) {
+		facing += projection.normal[c] * previousParams.camForward[c];
+	}
+	projection.depthTolerance = fmaxf( 0.01f, 2.0f * projection.footprint / fmaxf( 0.1f, fabsf( facing ) ) );
+	projection.x			  = ( horizontal / ( projection.depth * tanX ) + 1.0f ) * 0.5f * params.width - 0.5f;
+	projection.y			  = ( vertical / ( projection.depth * tanY ) + 1.0f ) * 0.5f * params.height - 0.5f;
+	return isfinite( projection.x ) && isfinite( projection.y ) && isfinite( projection.footprint ) && isfinite( projection.depthTolerance );
 }
 
 /*
@@ -80,11 +166,15 @@ PT_DenoiseIllumination
 */
 __device__ inline void PT_DenoiseIllumination( const float *radiance, const ptCudaDenoiseGuide_t &guide, float *color, int signal ) {
 	if ( signal == 2 ) {
-		for ( int c = 0; c < 3; c++ ) color[c] = radiance[c];
+		for ( int c = 0; c < 3; c++ ) {
+			color[c] = radiance[c];
+		}
 		return;
 	}
 	const float *reflectance = PT_DenoiseReflectance( guide, signal );
-	for ( int c = 0; c < 3; c++ ) color[c] = radiance[c] / reflectance[c];
+	for ( int c = 0; c < 3; c++ ) {
+		color[c] = radiance[c] / reflectance[c];
+	}
 }
 
 /*
@@ -93,40 +183,51 @@ SVGFCaptureGuidesKernel
 ========================
 */
 __global__ void SVGFCaptureGuidesKernel(
-	ptCudaDenoiseGuide_t *guides, const ptCudaDenoiseGuide_t *previousGuides, ptRenderParams_t params
-) {
+	ptCudaDenoiseGuide_t *guides, const ptCudaDenoiseGuide_t *previousGuides, ptRenderParams_t params ) {
 	const int x = blockIdx.x * blockDim.x + threadIdx.x;
 	const int y = blockIdx.y * blockDim.y + threadIdx.y;
-	if ( x >= params.width || y >= params.height || params.frameIndex == 0 ) return;
-	const int pixel = y * params.width + x;
-	ptCudaDenoiseGuide_t &guide = guides[pixel];
-	const ptCudaDenoiseGuide_t &old = previousGuides[pixel];
-	guide.volumeDepth = old.volumeDepth + ( guide.volumeDepth - old.volumeDepth ) / ( params.frameIndex + 1.0f );
-	float planeDistance = 0.0f;
-	for ( int c = 0; c < 3; c++ ) planeDistance += ( guide.position[c] - old.position[c] ) * old.normal[c];
+	if ( x >= params.width || y >= params.height || params.frameIndex == 0 ) {
+		return;
+	}
+	const int					pixel = y * params.width + x;
+	ptCudaDenoiseGuide_t	   &guide = guides[pixel];
+	const ptCudaDenoiseGuide_t &old	  = previousGuides[pixel];
+	guide.volumeDepth				  = old.volumeDepth + ( guide.volumeDepth - old.volumeDepth ) / ( params.frameIndex + 1.0f );
+	float planeDistance				  = 0.0f;
+	for ( int c = 0; c < 3; c++ ) {
+		planeDistance += ( guide.position[c] - old.position[c] ) * old.normal[c];
+	}
 	if ( guide.depth <= 0.0f || old.depth <= 0.0f
-		|| PT_DenoiseNormalDot( guide, old ) < 0.9f || fabsf( planeDistance ) > fmaxf( 0.01f, old.depth * 0.002f ) ) {
-		if ( guide.depth > 0.0f || old.depth > 0.0f || guide.coverage != old.coverage ) guide.coverage = PT_DENOISE_MIXED;
-		guide.depth = 0.0f;
+		 || PT_DenoiseNormalDot( guide, old ) < 0.9f || fabsf( planeDistance ) > fmaxf( 0.01f, old.depth * 0.002f ) ) {
+		if ( guide.depth > 0.0f || old.depth > 0.0f || guide.coverage != old.coverage ) {
+			guide.coverage = PT_DENOISE_MIXED;
+		}
+		guide.depth		   = 0.0f;
 		guide.historyValid = 0;
 		return;
 	}
 	if ( guide.materialIndex != old.materialIndex || guide.coverage == PT_DENOISE_MIXED || old.coverage == PT_DENOISE_MIXED ) {
-		guide.coverage = PT_DENOISE_MIXED;
+		guide.coverage	   = PT_DENOISE_MIXED;
 		guide.historyValid = 0;
 	}
 	const float alpha = 1.0f / ( params.frameIndex + 1.0f );
 	for ( int c = 0; c < 3; c++ ) {
-		guide.position[c] = old.position[c] + ( guide.position[c] - old.position[c] ) * alpha;
-		guide.albedo[c] = old.albedo[c] + ( guide.albedo[c] - old.albedo[c] ) * alpha;
+		guide.position[c]		= old.position[c] + ( guide.position[c] - old.position[c] ) * alpha;
+		guide.albedo[c]			= old.albedo[c] + ( guide.albedo[c] - old.albedo[c] ) * alpha;
 		guide.specularAlbedo[c] = old.specularAlbedo[c] + ( guide.specularAlbedo[c] - old.specularAlbedo[c] ) * alpha;
-		guide.shadingNormal[c] = old.shadingNormal[c] + ( guide.shadingNormal[c] - old.shadingNormal[c] ) * alpha;
-		guide.normal[c] = old.normal[c];
+		guide.shadingNormal[c]	= old.shadingNormal[c] + ( guide.shadingNormal[c] - old.shadingNormal[c] ) * alpha;
+		guide.normal[c]			= old.normal[c];
 	}
 	float normalLength = 0.0f;
-	for ( int c = 0; c < 3; c++ ) normalLength += guide.shadingNormal[c] * guide.shadingNormal[c];
-	if ( normalLength > 1e-12f ) for ( int c = 0; c < 3; c++ ) guide.shadingNormal[c] /= sqrtf( normalLength );
-	guide.depth = old.depth + ( guide.depth - old.depth ) * alpha;
+	for ( int c = 0; c < 3; c++ ) {
+		normalLength += guide.shadingNormal[c] * guide.shadingNormal[c];
+	}
+	if ( normalLength > 1e-12f ) {
+		for ( int c = 0; c < 3; c++ ) {
+			guide.shadingNormal[c] /= sqrtf( normalLength );
+		}
+	}
+	guide.depth		= old.depth + ( guide.depth - old.depth ) * alpha;
 	guide.roughness = old.roughness + ( guide.roughness - old.roughness ) * alpha;
 }
 
@@ -137,39 +238,42 @@ SVGFCaptureKernel
 */
 __global__ void SVGFCaptureKernel(
 	const float *radiance, const ptCudaDenoiseGuide_t *guides, const float *previousMean,
-	float *mean, float *output, float *moments, ptRenderParams_t params, int signal
-) {
+	float *mean, float *output, float *moments, ptRenderParams_t params, int signal ) {
 	const int x = blockIdx.x * blockDim.x + threadIdx.x;
 	const int y = blockIdx.y * blockDim.y + threadIdx.y;
-	if ( x >= params.width || y >= params.height ) return;
-	const int pixel = y * params.width + x, index = pixel * 4;
+	if ( x >= params.width || y >= params.height ) {
+		return;
+	}
+	const int	pixel = y * params.width + x, index = pixel * 4;
 	const float count = params.frameIndex + 1.0f, alpha = 1.0f / count;
 	const float sampleLum = PT_DenoiseLuminance( radiance + index );
 	for ( int c = 0; c < 3; c++ ) {
 		mean[index + c] = params.frameIndex == 0 ? radiance[index + c]
-			: previousMean[index + c] + ( radiance[index + c] - previousMean[index + c] ) * alpha;
+												 : previousMean[index + c] + ( radiance[index + c] - previousMean[index + c] ) * alpha;
 	}
-	mean[index + 3] = params.frameIndex == 0 ? sampleLum * sampleLum
-		: previousMean[index + 3] + ( sampleLum * sampleLum - previousMean[index + 3] ) * alpha;
+	mean[index + 3]					  = params.frameIndex == 0 ? sampleLum * sampleLum
+															   : previousMean[index + 3] + ( sampleLum * sampleLum - previousMean[index + 3] ) * alpha;
 	const ptCudaDenoiseGuide_t &guide = guides[pixel];
 	if ( !PT_DenoiseSupported( guide, signal ) ) {
-		for ( int c = 0; c < 3; c++ ) output[index + c] = mean[index + c];
+		for ( int c = 0; c < 3; c++ ) {
+			output[index + c] = mean[index + c];
+		}
 		output[index + 3] = 0.0f;
 		moments[index] = moments[index + 1] = moments[index + 2] = 0.0f;
-		moments[index + 3] = PT_DENOISE_UNSUPPORTED;
+		moments[index + 3]										 = PT_DENOISE_UNSUPPORTED;
 		return;
 	}
 	PT_DenoiseIllumination( mean + index, guide, output + index, signal );
-	const float rawMean = PT_DenoiseLuminance( mean + index );
+	const float rawMean		= PT_DenoiseLuminance( mean + index );
 	const float reflectance = signal == 2 ? 1.0f : fmaxf( 0.01f, PT_DenoiseLuminance( PT_DenoiseReflectance( guide, signal ) ) );
-	const float variance = fmaxf( 0.0f, mean[index + 3] - rawMean * rawMean )
+	const float variance	= fmaxf( 0.0f, mean[index + 3] - rawMean * rawMean )
 		/ ( fmaxf( 1.0f, count - 1.0f ) * reflectance * reflectance );
-	output[index + 3] = variance;
+	output[index + 3]	  = variance;
 	const float luminance = PT_DenoiseLuminance( output + index );
-	moments[index] = luminance;
-	moments[index + 1] = luminance * luminance + variance;
-	moments[index + 2] = count;
-	moments[index + 3] = params.frameIndex == 0 ? PT_DENOISE_RESET : PT_DENOISE_REUSED;
+	moments[index]		  = luminance;
+	moments[index + 1]	  = luminance * luminance + variance;
+	moments[index + 2]	  = count;
+	moments[index + 3]	  = params.frameIndex == 0 ? PT_DENOISE_RESET : PT_DENOISE_REUSED;
 }
 
 /*
@@ -178,36 +282,60 @@ SVGFTemporalKernel
 ========================
 */
 __global__ void SVGFTemporalKernel(
-	const float *radiance, const ptCudaDenoiseGuide_t *guides, const ptCudaDenoiseGuide_t *previousGuides,
+	const float *radiance, ptCudaDenoiseGuide_t *guides, const ptCudaDenoiseGuide_t *previousGuides,
 	const float *previousHistory, const float *previousMoments, float *output, float *moments,
-	ptRenderParams_t params, ptRenderParams_t previousParams, int historyValid, int signal
-) {
+	ptRenderParams_t params, ptRenderParams_t previousParams, int historyValid, int signal ) {
 	const int x = blockIdx.x * blockDim.x + threadIdx.x;
 	const int y = blockIdx.y * blockDim.y + threadIdx.y;
-	if ( x >= params.width || y >= params.height ) return;
-	const int pixel = y * params.width + x;
-	const int index = pixel * 4;
-	const ptCudaDenoiseGuide_t &guide = guides[pixel];
+	if ( x >= params.width || y >= params.height ) {
+		return;
+	}
+	const int			  pixel = y * params.width + x;
+	const int			  index = pixel * 4;
+	ptCudaDenoiseGuide_t &guide = guides[pixel];
+	if ( signal == 2 ) {
+		guide.rawVolumeCount = 0;
+		const bool tracked	 = params.frameIndex == 0 || ( historyValid && previousGuides[pixel].rawVolumeCount == params.frameIndex );
+		if ( tracked ) {
+			guide.rawVolumeCount = params.frameIndex + 1;
+			for ( int c = 0; c < 3; c++ ) {
+				guide.rawVolumeMean[c] = params.frameIndex == 0 ? radiance[index + c]
+																: previousGuides[pixel].rawVolumeMean[c]
+						+ ( radiance[index + c] - previousGuides[pixel].rawVolumeMean[c] ) / ( params.frameIndex + 1.0f );
+				if ( !isfinite( guide.rawVolumeMean[c] ) ) {
+					guide.rawVolumeCount = 0;
+				}
+			}
+		}
+	}
 	if ( !PT_DenoiseSupported( guide, signal ) ) {
-		for ( int c = 0; c < 3; c++ ) output[index + c] = radiance[index + c];
+		for ( int c = 0; c < 3; c++ ) {
+			output[index + c] = radiance[index + c];
+		}
 		output[index + 3] = 0.0f;
-		for ( int c = 0; c < 4; c++ ) moments[index + c] = 0.0f;
+		for ( int c = 0; c < 4; c++ ) {
+			moments[index + c] = 0.0f;
+		}
 		moments[index + 3] = PT_DENOISE_UNSUPPORTED;
 		return;
 	}
 
 	float current[3];
 	PT_DenoiseIllumination( radiance + index, guide, current, signal );
-	const float luminance = PT_DenoiseLuminance( current );
-	float localMin[3] = { current[0], current[1], current[2] };
-	float localMax[3] = { current[0], current[1], current[2] };
-	float localMean = 0.0f, localSquare = 0.0f, localCount = 0.0f;
+	const float luminance	= PT_DenoiseLuminance( current );
+	float		localMin[3] = { current[0], current[1], current[2] };
+	float		localMax[3] = { current[0], current[1], current[2] };
+	float		localMean = 0.0f, localSquare = 0.0f, localCount = 0.0f;
 	for ( int dy = -1; dy <= 1; dy++ ) {
 		for ( int dx = -1; dx <= 1; dx++ ) {
 			const int sx = x + dx, sy = y + dy;
-			if ( sx < 0 || sx >= params.width || sy < 0 || sy >= params.height ) continue;
+			if ( sx < 0 || sx >= params.width || sy < 0 || sy >= params.height ) {
+				continue;
+			}
 			const int neighbor = sy * params.width + sx;
-			if ( !PT_DenoiseSameSurface( guide, guides[neighbor], signal ) ) continue;
+			if ( !PT_DenoiseSameSurface( guide, guides[neighbor], signal ) ) {
+				continue;
+			}
 			float color[3];
 			PT_DenoiseIllumination( radiance + neighbor * 4, guides[neighbor], color, signal );
 			const float lum = PT_DenoiseLuminance( color );
@@ -223,68 +351,83 @@ __global__ void SVGFTemporalKernel(
 	localMean /= fmaxf( localCount, 1.0f );
 	const float localVariance = fmaxf( 0.0f, localSquare / fmaxf( localCount, 1.0f ) - localMean * localMean );
 
-	float history[3] = {};
+	float history[3]		= {};
 	float historyMoments[3] = {};
-	float totalWeight = 0.0f;
-	int rejection = !historyValid ? PT_DENOISE_RESET : ( !guide.historyValid ? PT_DENOISE_NO_MOTION : PT_DENOISE_OFFSCREEN );
+	float totalWeight		= 0.0f;
+	int	  rejection			= !historyValid ? PT_DENOISE_RESET : ( !guide.historyValid ? PT_DENOISE_NO_MOTION : PT_DENOISE_OFFSCREEN );
 	if ( historyValid && guide.historyValid ) {
-		float delta[3], previousDepth = 0.0f, horizontal = 0.0f, vertical = 0.0f;
-		for ( int c = 0; c < 3; c++ ) {
-			delta[c] = guide.position[c] - previousParams.camPos[c];
-			previousDepth += delta[c] * previousParams.camForward[c];
-			horizontal += delta[c] * previousParams.camRight[c];
-			vertical += delta[c] * previousParams.camUp[c];
-		}
-		const float tanX = tanf( previousParams.fovX * PT_PI / 360.0f );
-		const float tanY = tanf( previousParams.fovY * PT_PI / 360.0f );
-		if ( previousDepth > 0.0f && tanX > 1e-6f && tanY > 1e-6f ) {
-			const float footprint = 2.0f * previousDepth * fmaxf( tanX / params.width, tanY / params.height );
-			float facing = 0.0f;
-			for ( int c = 0; c < 3; c++ ) facing += guide.normal[c] * previousParams.camForward[c];
-			const float depthTolerance = fmaxf( 0.01f, 2.0f * footprint / fmaxf( 0.1f, fabsf( facing ) ) );
-			const float px = ( horizontal / ( previousDepth * tanX ) + 1.0f ) * 0.5f * params.width - 0.5f;
-			const float py = ( vertical / ( previousDepth * tanY ) + 1.0f ) * 0.5f * params.height - 0.5f;
+		ptDenoiseReprojection_t projection;
+		if ( PT_DenoiseReproject( guide, params, previousParams, projection, signal ) ) {
+			const float previousDepth = projection.depth, footprint = projection.footprint, depthTolerance = projection.depthTolerance;
+			const float px = projection.x, py = projection.y;
 			if ( px > -1.0f && px < params.width && py > -1.0f && py < params.height ) {
-				const int ix = (int)floorf( px ), iy = (int)floorf( py );
+				const int	ix = (int)floorf( px ), iy = (int)floorf( py );
 				const float fx = px - ix, fy = py - iy;
 				for ( int dy = 0; dy < 2; dy++ ) {
 					for ( int dx = 0; dx < 2; dx++ ) {
 						const int sx = ix + dx, sy = iy + dy;
-						if ( sx < 0 || sx >= params.width || sy < 0 || sy >= params.height ) continue;
-						const int neighbor = sy * params.width + sx;
+						if ( sx < 0 || sx >= params.width || sy < 0 || sy >= params.height ) {
+							continue;
+						}
+						const int					neighbor = sy * params.width + sx;
 						const ptCudaDenoiseGuide_t &oldGuide = previousGuides[neighbor];
-						if ( !oldGuide.historyValid ) { rejection = PT_DENOISE_NO_MOTION; continue; }
-						float planeDistance = 0.0f;
-						for ( int c = 0; c < 3; c++ ) planeDistance += ( guide.position[c] - oldGuide.position[c] ) * oldGuide.normal[c];
-						if ( oldGuide.depth <= 0.0f || fabsf( oldGuide.depth - previousDepth ) > depthTolerance
-							|| fabsf( planeDistance ) > fmaxf( 0.01f, footprint ) ) { rejection = PT_DENOISE_DEPTH; continue; }
-						if ( signal != 2 && oldGuide.materialIndex != guide.materialIndex ) { rejection = PT_DENOISE_MATERIAL; continue; }
-						if ( signal != 2 && PT_DenoiseNormalDot( guide, oldGuide ) < 0.9f ) { rejection = PT_DENOISE_NORMAL; continue; }
+						if ( !oldGuide.historyValid ) {
+							rejection = PT_DENOISE_NO_MOTION;
+							continue;
+						}
+						float planeDistance = 0.0f, normalDot = 0.0f;
+						for ( int c = 0; c < 3; c++ ) {
+							planeDistance += ( projection.position[c] - oldGuide.position[c] ) * oldGuide.normal[c];
+							normalDot += projection.normal[c] * oldGuide.normal[c];
+						}
+						if ( !( oldGuide.depth > 0.0f ) || !( fabsf( oldGuide.depth - previousDepth ) <= depthTolerance )
+							 || !( fabsf( planeDistance ) <= fmaxf( 0.01f, footprint ) ) ) {
+							rejection = PT_DENOISE_DEPTH;
+							continue;
+						}
+						if ( signal != 2 && ( oldGuide.materialIndex != guide.materialIndex || oldGuide.surfaceId != guide.surfaceId ) ) {
+							rejection = PT_DENOISE_MATERIAL;
+							continue;
+						}
+						if ( signal != 2 && !( normalDot >= 0.9f ) ) {
+							rejection = PT_DENOISE_NORMAL;
+							continue;
+						}
 						if ( signal == 1 ) {
 							float shadingDot = 0.0f, viewDot = 0.0f, viewLength = 0.0f, oldViewLength = 0.0f;
 							for ( int c = 0; c < 3 && signal != 2; c++ ) {
 								shadingDot += guide.shadingNormal[c] * oldGuide.shadingNormal[c];
 								const float view = guide.position[c] - params.camPos[c];
-								viewDot += view * delta[c];
+								viewDot += view * projection.delta[c];
 								viewLength += view * view;
-								oldViewLength += delta[c] * delta[c];
+								oldViewLength += projection.delta[c] * projection.delta[c];
 							}
 							viewDot /= sqrtf( fmaxf( 1e-12f, viewLength * oldViewLength ) );
 							if ( shadingDot < 0.98f - 0.18f * guide.roughness * guide.roughness
-								|| viewDot < 1.0f - fmaxf( 0.0001f, 0.05f * guide.roughness * guide.roughness ) ) {
-								rejection = PT_DENOISE_NORMAL; continue;
+								 || viewDot < 1.0f - fmaxf( 0.0001f, 0.05f * guide.roughness * guide.roughness ) ) {
+								rejection = PT_DENOISE_NORMAL;
+								continue;
 							}
-							if ( fabsf( guide.roughness - oldGuide.roughness ) > 0.1f ) { rejection = PT_DENOISE_REFLECTANCE; continue; }
+							if ( fabsf( guide.roughness - oldGuide.roughness ) > 0.1f ) {
+								rejection = PT_DENOISE_REFLECTANCE;
+								continue;
+							}
 						}
-						bool sameAlbedo = true;
-						const float *reflectance = PT_DenoiseReflectance( guide, signal );
+						bool		 sameAlbedo		= true;
+						const float *reflectance	= PT_DenoiseReflectance( guide, signal );
 						const float *oldReflectance = PT_DenoiseReflectance( oldGuide, signal );
 						for ( int c = 0; c < 3 && signal != 2; c++ ) {
 							sameAlbedo &= fabsf( reflectance[c] - oldReflectance[c] )
 								<= 0.02f + 0.2f * fmaxf( reflectance[c], oldReflectance[c] );
 						}
-						if ( !sameAlbedo ) { rejection = PT_DENOISE_REFLECTANCE; continue; }
-						if ( previousMoments[neighbor * 4 + 2] < 1.0f ) { rejection = PT_DENOISE_NO_SAMPLES; continue; }
+						if ( !sameAlbedo ) {
+							rejection = PT_DENOISE_REFLECTANCE;
+							continue;
+						}
+						if ( previousMoments[neighbor * 4 + 2] < 1.0f ) {
+							rejection = PT_DENOISE_NO_SAMPLES;
+							continue;
+						}
 						const float weight = ( dx ? fx : 1.0f - fx ) * ( dy ? fy : 1.0f - fy );
 						for ( int c = 0; c < 3; c++ ) {
 							history[c] += previousHistory[neighbor * 4 + c] * weight;
@@ -309,25 +452,31 @@ __global__ void SVGFTemporalKernel(
 		const float changeLimit = 3.0f * sqrtf( localVariance + oldVariance )
 			+ 0.1f * fmaxf( 0.1f, localMean );
 		if ( fabsf( localMean - historyMoments[0] ) <= changeLimit ) {
-			rejection = PT_DENOISE_REUSED;
-			const float cap = signal == 2 ? 16.0f : ( signal == 0 ? 32.0f : 4.0f + 20.0f * guide.roughness * guide.roughness );
-			historyLength = fminf( cap, historyMoments[2] + 1.0f );
-			const float alpha = fmaxf( signal == 2 ? 0.125f : ( signal == 0 ? 0.08f : 0.35f - 0.25f * guide.roughness ), 1.0f / historyLength );
+			rejection				= PT_DENOISE_REUSED;
+			const float cap			= signal == 2 ? 16.0f : ( signal == 0 ? 32.0f : 4.0f + 20.0f * guide.roughness * guide.roughness );
+			historyLength			= fminf( cap, historyMoments[2] + 1.0f );
+			const float alpha		= fmaxf( signal == 2 ? 0.125f : ( signal == 0 ? 0.08f : 0.35f - 0.25f * guide.roughness ), 1.0f / historyLength );
 			const float momentAlpha = fmaxf( 0.1f, 1.0f / historyLength );
 			mean += ( historyMoments[0] - mean ) * ( 1.0f - momentAlpha );
 			square += ( historyMoments[1] - square ) * ( 1.0f - momentAlpha );
 			for ( int c = 0; c < 3; c++ ) {
-				const float margin = 0.25f * ( localMax[c] - localMin[c] );
+				const float margin	= 0.25f * ( localMax[c] - localMin[c] );
 				const float clipped = fminf( localMax[c] + margin, fmaxf( localMin[c] - margin, history[c] ) );
 				current[c] += ( clipped - current[c] ) * ( 1.0f - alpha );
 			}
-		} else rejection = PT_DENOISE_LIGHTING;
+		} else {
+			rejection = PT_DENOISE_LIGHTING;
+		}
 	}
 	float variance = fmaxf( 0.0f, square - mean * mean );
-	if ( historyLength < 4.0f ) variance = fmaxf( variance, localVariance ) * ( 4.0f / historyLength );
-	for ( int c = 0; c < 3; c++ ) output[index + c] = current[c];
-	output[index + 3] = variance;
-	moments[index] = mean;
+	if ( historyLength < 4.0f ) {
+		variance = fmaxf( variance, localVariance ) * ( 4.0f / historyLength );
+	}
+	for ( int c = 0; c < 3; c++ ) {
+		output[index + c] = current[c];
+	}
+	output[index + 3]  = variance;
+	moments[index]	   = mean;
 	moments[index + 1] = square;
 	moments[index + 2] = historyLength;
 	moments[index + 3] = (float)rejection;
@@ -335,24 +484,46 @@ __global__ void SVGFTemporalKernel(
 
 /*
 ========================
-SVGFBootstrapVolumeVarianceKernel
+SVGFBootstrapVarianceKernel
 ========================
 */
-__global__ void SVGFBootstrapVolumeVarianceKernel(
-	float *input, const ptCudaDenoiseGuide_t *guides, float *moments, int width, int height, int frameIndex
-) {
+__global__ void SVGFBootstrapVarianceKernel(
+	float *input, const ptCudaDenoiseGuide_t *guides, float *moments, int width, int height, int signal ) {
 	const int x = blockIdx.x * blockDim.x + threadIdx.x;
 	const int y = blockIdx.y * blockDim.y + threadIdx.y;
-	if ( x >= width || y >= height || frameIndex >= 3 ) return;
-	const int pixel = y * width + x, index = pixel * 4;
-	if ( !PT_DenoiseSupported( guides[pixel], 2 ) ) return;
-	float mean = 0.0f, square = 0.0f, count = 0.0f;
-	for ( int dy = -1; dy <= 1; dy++ ) {
-		for ( int dx = -1; dx <= 1; dx++ ) {
+	if ( x >= width || y >= height ) {
+		return;
+	}
+	const int					pixel = y * width + x, index = pixel * 4;
+	const ptCudaDenoiseGuide_t &guide = guides[pixel];
+	if ( !PT_DenoiseSupported( guide, signal ) ) {
+		return;
+	}
+	// A single capture dispatch has no inter-frame variance, even with many samples.
+	// Bootstrap from demodulated illumination without changing the progressive mean.
+	const int radius = signal == 2 ? 1 : 2;
+	float	  mean = 0.0f, square = 0.0f, count = 0.0f;
+	for ( int dy = -radius; dy <= radius; dy++ ) {
+		for ( int dx = -radius; dx <= radius; dx++ ) {
 			const int sx = x + dx, sy = y + dy;
-			if ( sx < 0 || sx >= width || sy < 0 || sy >= height ) continue;
-			const int neighbor = sy * width + sx;
-			if ( !PT_DenoiseSameSurface( guides[pixel], guides[neighbor], 2 ) ) continue;
+			if ( sx < 0 || sx >= width || sy < 0 || sy >= height ) {
+				continue;
+			}
+			const int					neighbor	= sy * width + sx;
+			const ptCudaDenoiseGuide_t &sampleGuide = guides[neighbor];
+			if ( !PT_DenoiseSameSurface( guide, sampleGuide, signal ) ) {
+				continue;
+			}
+			if ( signal == 1 ) {
+				float shadingDot = 0.0f;
+				for ( int c = 0; c < 3; c++ ) {
+					shadingDot += guide.shadingNormal[c] * sampleGuide.shadingNormal[c];
+				}
+				if ( fabsf( guide.roughness - sampleGuide.roughness ) > 0.1f
+					 || shadingDot < 0.98f - 0.18f * guide.roughness * guide.roughness ) {
+					continue;
+				}
+			}
 			const float luminance = PT_DenoiseLuminance( input + neighbor * 4 );
 			mean += luminance;
 			square += luminance * luminance;
@@ -360,7 +531,7 @@ __global__ void SVGFBootstrapVolumeVarianceKernel(
 		}
 	}
 	mean /= fmaxf( 1.0f, count );
-	input[index + 3] = fmaxf( input[index + 3], fmaxf( 0.0f, square / fmaxf( 1.0f, count ) - mean * mean ) );
+	input[index + 3]   = fmaxf( input[index + 3], fmaxf( 0.0f, square / fmaxf( 1.0f, count ) - mean * mean ) );
 	moments[index + 1] = moments[index] * moments[index] + input[index + 3];
 }
 
@@ -371,27 +542,37 @@ SVGFAtrousKernel
 */
 __global__ void SVGFAtrousKernel(
 	const float *input, const ptCudaDenoiseGuide_t *guides, float *output,
-	int width, int height, int step, float strength, int signal
-) {
+	int width, int height, int step, float strength, int signal ) {
 	const int x = blockIdx.x * blockDim.x + threadIdx.x;
 	const int y = blockIdx.y * blockDim.y + threadIdx.y;
-	if ( x >= width || y >= height ) return;
-	const int pixel = y * width + x;
-	const int index = pixel * 4;
-	const ptCudaDenoiseGuide_t &guide = guides[pixel];
-	if ( !PT_DenoiseSupported( guide, signal ) ) {
-		for ( int c = 0; c < 4; c++ ) output[index + c] = input[index + c];
+	if ( x >= width || y >= height ) {
 		return;
 	}
-	if ( signal == 1 ) step = min( step, max( 1, (int)( 1.0f + 7.0f * guide.roughness * guide.roughness ) ) );
+	const int					pixel = y * width + x;
+	const int					index = pixel * 4;
+	const ptCudaDenoiseGuide_t &guide = guides[pixel];
+	// Invalid geometry must not remove the center tap or admit neighboring samples.
+	if ( !PT_DenoiseSupported( guide, signal ) || !PT_DenoiseSameSurface( guide, guide, signal ) ) {
+		for ( int c = 0; c < 4; c++ ) {
+			output[index + c] = input[index + c];
+		}
+		return;
+	}
+	if ( signal == 1 ) {
+		step = min( step, max( 1, (int)( 1.0f + 7.0f * guide.roughness * guide.roughness ) ) );
+	}
 
 	float variance = 0.0f, varianceWeight = 0.0f, depthSlope = 0.0f;
 	for ( int dy = -1; dy <= 1; dy++ ) {
 		for ( int dx = -1; dx <= 1; dx++ ) {
 			const int sx = x + dx, sy = y + dy;
-			if ( sx < 0 || sx >= width || sy < 0 || sy >= height ) continue;
+			if ( sx < 0 || sx >= width || sy < 0 || sy >= height ) {
+				continue;
+			}
 			const int neighbor = sy * width + sx;
-			if ( !PT_DenoiseSameSurface( guide, guides[neighbor], signal ) ) continue;
+			if ( !PT_DenoiseSameSurface( guide, guides[neighbor], signal ) ) {
+				continue;
+			}
 			const float weight = ( dx == 0 ? 2.0f : 1.0f ) * ( dy == 0 ? 2.0f : 1.0f );
 			variance += input[neighbor * 4 + 3] * weight;
 			varianceWeight += weight;
@@ -399,38 +580,49 @@ __global__ void SVGFAtrousKernel(
 		}
 	}
 	variance /= fmaxf( 1.0f, varianceWeight );
-	const float luminance = PT_DenoiseLuminance( input + index );
-	const float colorSigma = fmaxf( 0.0001f, 8.0f * strength * sqrtf( fmaxf( 0.0f, variance ) ) );
-	float sum[3] = {};
-	float sumVariance = 0.0f, totalWeight = 0.0f;
+	const float luminance	= PT_DenoiseLuminance( input + index );
+	const float colorSigma	= fmaxf( 0.0001f, 8.0f * strength * sqrtf( fmaxf( 0.0f, variance ) ) );
+	float		sum[3]		= {};
+	float		sumVariance = 0.0f, totalWeight = 0.0f;
 	for ( int dy = -1; dy <= 1; dy++ ) {
 		for ( int dx = -1; dx <= 1; dx++ ) {
 			const int sx = x + dx * step, sy = y + dy * step;
-			if ( sx < 0 || sx >= width || sy < 0 || sy >= height ) continue;
-			const int neighbor = sy * width + sx;
+			if ( sx < 0 || sx >= width || sy < 0 || sy >= height ) {
+				continue;
+			}
+			const int					neighbor	= sy * width + sx;
 			const ptCudaDenoiseGuide_t &sampleGuide = guides[neighbor];
-			if ( !PT_DenoiseSupported( sampleGuide, signal ) ) continue;
-			if ( signal == 2 && !PT_DenoiseSameSurface( guide, sampleGuide, signal ) ) continue;
+			if ( !PT_DenoiseSupported( sampleGuide, signal ) ) {
+				continue;
+			}
+			if ( !PT_DenoiseSameSurface( guide, sampleGuide, signal ) ) {
+				continue;
+			}
 			const float depthSigma = fmaxf( 0.01f, PT_DenoiseDepth( guide, signal ) * 0.002f )
 				+ depthSlope * step * sqrtf( (float)( dx * dx + dy * dy ) );
 			const float colorDelta = fabsf( luminance - PT_DenoiseLuminance( input + neighbor * 4 ) );
-			const float normalDot = fminf( 1.0f, fmaxf( 0.0f, PT_DenoiseNormalDot( guide, sampleGuide ) ) );
-			float shadingDot = 0.0f;
-			for ( int c = 0; c < 3; c++ ) shadingDot += guide.shadingNormal[c] * sampleGuide.shadingNormal[c];
-			shadingDot = fminf( 1.0f, fmaxf( 0.0f, shadingDot ) );
-			const float normalWeight = signal == 2 || ( dx == 0 && dy == 0 ) ? 1.0f : powf( normalDot, 32.0f )
-				* powf( shadingDot, signal == 0 ? 4.0f : 128.0f - 96.0f * guide.roughness * guide.roughness );
+			const float normalDot  = fminf( 1.0f, fmaxf( 0.0f, PT_DenoiseNormalDot( guide, sampleGuide ) ) );
+			float		shadingDot = 0.0f;
+			for ( int c = 0; c < 3; c++ ) {
+				shadingDot += guide.shadingNormal[c] * sampleGuide.shadingNormal[c];
+			}
+			shadingDot					= fminf( 1.0f, fmaxf( 0.0f, shadingDot ) );
+			const float normalWeight	= signal == 2 || ( dx == 0 && dy == 0 ) ? 1.0f : powf( normalDot, 32.0f ) * powf( shadingDot, signal == 0 ? 4.0f : 128.0f - 96.0f * guide.roughness * guide.roughness );
 			const float roughnessWeight = signal != 1 ? 1.0f : expf( -20.0f * fabsf( guide.roughness - sampleGuide.roughness ) );
-			const float weight = ( dx == 0 ? 2.0f : 1.0f ) * ( dy == 0 ? 2.0f : 1.0f )
+			const float weight			= ( dx == 0 ? 2.0f : 1.0f ) * ( dy == 0 ? 2.0f : 1.0f )
 				* normalWeight * roughnessWeight
 				* expf( -fabsf( PT_DenoiseDepth( guide, signal ) - PT_DenoiseDepth( sampleGuide, signal ) ) / depthSigma - colorDelta / colorSigma );
-			for ( int c = 0; c < 3; c++ ) sum[c] += input[neighbor * 4 + c] * weight;
+			for ( int c = 0; c < 3; c++ ) {
+				sum[c] += input[neighbor * 4 + c] * weight;
+			}
 			sumVariance += input[neighbor * 4 + 3] * weight * weight;
 			totalWeight += weight;
 		}
 	}
 	// The center tap always has weight four, including at image boundaries.
-	for ( int c = 0; c < 3; c++ ) output[index + c] = sum[c] / totalWeight;
+	for ( int c = 0; c < 3; c++ ) {
+		output[index + c] = sum[c] / totalWeight;
+	}
 	output[index + 3] = sumVariance / ( totalWeight * totalWeight );
 }
 
@@ -440,14 +632,17 @@ SVGFStoreSurfaceKernel
 ========================
 */
 __global__ void SVGFStoreSurfaceKernel(
-	const float *illumination, const ptCudaDenoiseGuide_t *guides, float *output, int width, int height, int signal
-) {
+	const float *illumination, const ptCudaDenoiseGuide_t *guides, float *output, int width, int height, int signal ) {
 	const int x = blockIdx.x * blockDim.x + threadIdx.x;
 	const int y = blockIdx.y * blockDim.y + threadIdx.y;
-	if ( x >= width || y >= height ) return;
-	const int pixel = y * width + x;
+	if ( x >= width || y >= height ) {
+		return;
+	}
+	const int	 pixel		 = y * width + x;
 	const float *reflectance = PT_DenoiseReflectance( guides[pixel], signal );
-	for ( int c = 0; c < 3; c++ ) output[pixel * 4 + c] = illumination[pixel * 4 + c] * reflectance[c];
+	for ( int c = 0; c < 3; c++ ) {
+		output[pixel * 4 + c] = illumination[pixel * 4 + c] * reflectance[c];
+	}
 	output[pixel * 4 + 3] = 0.0f;
 }
 
@@ -460,28 +655,251 @@ __global__ void SVGFResolveKernel(
 	const float *volume, const float *filteredDiffuse, const float *filteredSpecular, const float *radiance,
 	const float *diffuseRadiance, const float *specularRadiance, const float *volumeRadiance,
 	const float *accumulation, const ptCudaDenoiseGuide_t *guides,
-	float *output, int width, int height, int debug, int capture
-) {
+	float *output, int width, int height, int debug, int capture ) {
 	const int x = blockIdx.x * blockDim.x + threadIdx.x;
 	const int y = blockIdx.y * blockDim.y + threadIdx.y;
-	if ( x >= width || y >= height ) return;
+	if ( x >= width || y >= height ) {
+		return;
+	}
 	const int pixel = y * width + x;
 	const int index = pixel * 4;
 	for ( int c = 0; c < 3; c++ ) {
 		if ( guides[pixel].depth > 0.0f ) {
-			const float residual = fmaxf( 0.0f, radiance[index + c] - diffuseRadiance[index + c]
-				- specularRadiance[index + c] - volumeRadiance[index + c] );
-			output[index + c] = debug == 5 ? filteredDiffuse[index + c] : ( debug == 6 ? filteredSpecular[index + c]
-				: ( debug == 7 ? volume[index + c]
-				: filteredDiffuse[index + c] + filteredSpecular[index + c] + volume[index + c] + residual ) );
+			const float residual = fmaxf( 0.0f, radiance[index + c] - diffuseRadiance[index + c] - specularRadiance[index + c] - volumeRadiance[index + c] );
+			output[index + c]	 = debug == 5 ? filteredDiffuse[index + c] : ( debug == 6 ? filteredSpecular[index + c] : ( debug == 7 ? volume[index + c] : filteredDiffuse[index + c] + filteredSpecular[index + c] + volume[index + c] + residual ) );
 		} else {
-			const float raw = capture && PT_DenoiseSupported( guides[pixel], 2 )
-				? fmaxf( 0.0f, accumulation[index + c] - volumeRadiance[index + c] ) + volume[index + c]
-				: accumulation[index + c];
-			output[index + c] = debug == 7 ? volume[index + c] : ( debug >= 5 ? 0.0f : raw );
+			const bool replaceVolume = PT_DenoiseSupported( guides[pixel], 2 )
+				&& PT_DenoiseSameSurface( guides[pixel], guides[pixel], 2 )
+				&& ( capture || guides[pixel].rawVolumeCount > 0 );
+			const float rawVolume = capture ? volumeRadiance[index + c] : guides[pixel].rawVolumeMean[c];
+			const float raw		  = replaceVolume
+					  ? fmaxf( 0.0f, accumulation[index + c] - rawVolume ) + volume[index + c]
+					  : accumulation[index + c];
+			output[index + c]	  = debug == 7 ? volume[index + c] : ( debug >= 5 ? 0.0f : raw );
 		}
 	}
 	output[index + 3] = accumulation[index + 3];
+}
+
+__device__ inline void PT_DenoiseTAACoordinates( const float *rgb, float *color ) {
+	color[0] = 0.25f * rgb[0] + 0.5f * rgb[1] + 0.25f * rgb[2];
+	color[1] = 0.5f * rgb[0] - 0.5f * rgb[2];
+	color[2] = -0.25f * rgb[0] + 0.5f * rgb[1] - 0.25f * rgb[2];
+}
+
+__device__ inline float PT_DenoiseTAACubicWeight( int tap, float t ) {
+	const float t2 = t * t, t3 = t2 * t;
+	if ( tap == -1 ) {
+		return -0.5f * t + t2 - 0.5f * t3;
+	}
+	if ( tap == 0 ) {
+		return 1.0f - 2.5f * t2 + 1.5f * t3;
+	}
+	if ( tap == 1 ) {
+		return 0.5f * t + 2.0f * t2 - 1.5f * t3;
+	}
+	return -0.5f * t2 + 0.5f * t3;
+}
+
+__device__ inline bool PT_DenoiseTAAReady( const float *moments, int index, int presence, int signalBit ) {
+	return moments[index + 3] == PT_DENOISE_REUSED
+		|| ( !( presence & signalBit ) && moments[index + 3] != PT_DENOISE_LIGHTING );
+}
+
+__device__ inline bool PT_DenoiseTAAAbsentOrReused( const float *moments, int index, int previousPresence, int signalBit ) {
+	return moments[index + 3] == PT_DENOISE_REUSED || !( previousPresence & signalBit );
+}
+
+__device__ inline bool PT_DenoiseTAACompatible( const ptCudaDenoiseGuide_t &guide, const ptCudaDenoiseGuide_t &old,
+												const ptDenoiseReprojection_t &projection ) {
+	if ( !old.historyValid || !( old.depth > 0.0f ) || old.materialIndex != guide.materialIndex
+		 || old.surfaceId != guide.surfaceId || !( fabsf( old.depth - projection.depth ) <= projection.depthTolerance ) ) {
+		return false;
+	}
+	float planeDistance = 0.0f, normalDot = 0.0f, shadingDot = 0.0f;
+	for ( int c = 0; c < 3; c++ ) {
+		planeDistance += ( projection.position[c] - old.position[c] ) * old.normal[c];
+		normalDot += projection.normal[c] * old.normal[c];
+		shadingDot += guide.shadingNormal[c] * old.shadingNormal[c];
+		if ( fabsf( guide.albedo[c] - old.albedo[c] ) > 0.02f + 0.2f * fmaxf( guide.albedo[c], old.albedo[c] )
+			 || fabsf( guide.specularAlbedo[c] - old.specularAlbedo[c] )
+				 > 0.02f + 0.2f * fmaxf( guide.specularAlbedo[c], old.specularAlbedo[c] ) ) {
+			return false;
+		}
+	}
+	return fabsf( planeDistance ) <= fmaxf( 0.01f, projection.footprint )
+		&& normalDot >= 0.9f
+		&& fabsf( guide.roughness - old.roughness ) <= 0.1f
+		&& shadingDot >= 0.98f - 0.18f * guide.roughness * guide.roughness;
+}
+
+__device__ inline void PT_DenoiseTAAContribution( const float *input, const float *radiance,
+												  const float *diffuse, const float *specular, const float *volume, int index, float *color ) {
+	for ( int c = 0; c < 3; c++ ) {
+		const float residual = fmaxf( 0.0f, radiance[index + c] - diffuse[index + c] - specular[index + c] - volume[index + c] );
+		color[c]			 = fmaxf( 0.0f, input[index + c] - residual );
+	}
+}
+
+/*
+========================
+SVGFTemporalAAKernel
+
+Reconstruct final surface/volume color, never raw accumulation or primary emission.
+========================
+*/
+__global__ void SVGFTemporalAAKernel(
+	const float *input, const ptCudaDenoiseGuide_t *guides, const ptCudaDenoiseGuide_t *previousGuides,
+	const float *previousHistory, const float *diffuseMoments, const float *specularMoments,
+	const float *volumeMoments, const float *filteredDiffuse,
+	const float *filteredSpecular, const float *filteredVolume,
+	const float *radiance, const float *diffuseRadiance,
+	const float *specularRadiance, const float *volumeRadiance,
+	float *historyOutput, float *output, ptRenderParams_t params, ptRenderParams_t previousParams, int historyValid ) {
+	const int x = blockIdx.x * blockDim.x + threadIdx.x, y = blockIdx.y * blockDim.y + threadIdx.y;
+	if ( x >= params.width || y >= params.height ) {
+		return;
+	}
+	const int					pixel = y * params.width + x, index = pixel * 4;
+	const ptCudaDenoiseGuide_t &guide = guides[pixel];
+	float						current[3];
+	PT_DenoiseTAAContribution( input, radiance, diffuseRadiance, specularRadiance, volumeRadiance, index, current );
+	int presence = 0;
+	// Volume aliases output scratch, but only this pixel is read, before any output write.
+	for ( int c = 0; c < 3; c++ ) {
+		if ( filteredDiffuse[index + c] > 0.0f ) {
+			presence |= 1;
+		}
+		if ( filteredSpecular[index + c] > 0.0f ) {
+			presence |= 2;
+		}
+		if ( filteredVolume[index + c] > 0.0f ) {
+			presence |= 4;
+		}
+	}
+	for ( int c = 0; c < 3; c++ ) {
+		historyOutput[index + c] = current[c];
+		output[index + c]		 = input[index + c];
+	}
+	historyOutput[index + 3]	= (float)presence;
+	output[index + 3]			= input[index + 3];
+	float motionDistanceSquared = 0.0f;
+	if ( guide.motionValid ) {
+		for ( int c = 0; c < 3; c++ ) {
+			const float delta = guide.position[c] - guide.previousPosition[c];
+			motionDistanceSquared += delta * delta;
+		}
+	}
+	const bool surfaceMoved = motionDistanceSquared > 1e-8f;
+	if ( !historyValid || !guide.historyValid || !( guide.depth > 0.0f )
+		 || ( surfaceMoved && ( presence & 4 ) )
+		 || !PT_DenoiseTAAReady( diffuseMoments, index, presence, 1 ) || !PT_DenoiseTAAReady( specularMoments, index, presence, 2 )
+		 || !PT_DenoiseTAAReady( volumeMoments, index, presence, 4 ) ) {
+		return;
+	}
+	ptDenoiseReprojection_t projection;
+	if ( !PT_DenoiseReproject( guide, params, previousParams, projection, 0 )
+		 || projection.x <= -1.0f || projection.x >= params.width || projection.y <= -1.0f || projection.y >= params.height ) {
+		return;
+	}
+	const int	ix = (int)floorf( projection.x ), iy = (int)floorf( projection.y );
+	const float fx = projection.x - ix, fy = projection.y - iy;
+	float		cubic[3] = {}, bilinear[3] = {};
+	float		cubicWeight = 0.0f, bilinearWeight = 0.0f;
+	int			cubicPresence = 0, bilinearPresence = 0;
+	bool		cubicValid = true;
+	for ( int dy = -1; dy <= 2; dy++ ) {
+		for ( int dx = -1; dx <= 2; dx++ ) {
+			const float cw = PT_DenoiseTAACubicWeight( dx, fx ) * PT_DenoiseTAACubicWeight( dy, fy );
+			const float bw = dx >= 0 && dx <= 1 && dy >= 0 && dy <= 1
+				? ( dx ? fx : 1.0f - fx ) * ( dy ? fy : 1.0f - fy )
+				: 0.0f;
+			if ( fabsf( cw ) < 1e-6f && bw < 1e-6f ) {
+				continue;
+			}
+			const int	sx = ix + dx, sy = iy + dy;
+			const int	neighborIndex = ( sy * params.width + sx ) * 4;
+			const bool	inBounds	  = sx >= 0 && sx < params.width && sy >= 0 && sy < params.height;
+			const float oldMask		  = inBounds ? previousHistory[neighborIndex + 3] : -1.0f;
+			const bool	validMask	  = isfinite( oldMask ) && oldMask >= 0.0f && oldMask <= 7.0f;
+			const int	oldPresence	  = validMask ? (int)oldMask : 0;
+			if ( !inBounds || !validMask
+				 || ( surfaceMoved && ( oldPresence & 4 ) )
+				 || !PT_DenoiseTAACompatible( guide, previousGuides[sy * params.width + sx], projection )
+				 || !PT_DenoiseTAAAbsentOrReused( diffuseMoments, index, oldPresence, 1 )
+				 || !PT_DenoiseTAAAbsentOrReused( specularMoments, index, oldPresence, 2 )
+				 || !PT_DenoiseTAAAbsentOrReused( volumeMoments, index, oldPresence, 4 ) ) {
+				if ( fabsf( cw ) >= 1e-6f ) {
+					cubicValid = false;
+				}
+				continue;
+			}
+			for ( int c = 0; c < 3; c++ ) {
+				cubic[c] += previousHistory[neighborIndex + c] * cw;
+				bilinear[c] += previousHistory[neighborIndex + c] * bw;
+			}
+			cubicWeight += cw;
+			bilinearWeight += bw;
+			if ( fabsf( cw ) >= 1e-6f ) {
+				cubicPresence |= oldPresence;
+			}
+			if ( bw >= 1e-6f ) {
+				bilinearPresence |= oldPresence;
+			}
+		}
+	}
+	const bool useCubic = cubicValid && cubicWeight > 0.001f;
+	if ( !useCubic && bilinearWeight <= 0.001f ) {
+		return;
+	}
+	historyOutput[index + 3] = (float)( presence | ( useCubic ? cubicPresence : bilinearPresence ) );
+	float historyRGB[3], history[3], center[3];
+	for ( int c = 0; c < 3; c++ ) {
+		historyRGB[c] = fmaxf( 0.0f, useCubic ? cubic[c] / cubicWeight : bilinear[c] / bilinearWeight );
+	}
+	PT_DenoiseTAACoordinates( historyRGB, history );
+	PT_DenoiseTAACoordinates( current, center );
+	float mean[3] = {}, square[3] = {};
+	float lower[3] = { center[0], center[1], center[2] }, upper[3] = { center[0], center[1], center[2] };
+	float count = 0.0f;
+	for ( int dy = -1; dy <= 1; dy++ ) {
+		for ( int dx = -1; dx <= 1; dx++ ) {
+			const int sx = x + dx, sy = y + dy;
+			if ( sx < 0 || sx >= params.width || sy < 0 || sy >= params.height ) {
+				continue;
+			}
+			const int					neighbor	= sy * params.width + sx;
+			const ptCudaDenoiseGuide_t &sampleGuide = guides[neighbor];
+			if ( !sampleGuide.historyValid || sampleGuide.materialIndex != guide.materialIndex
+				 || sampleGuide.surfaceId != guide.surfaceId
+				 || !PT_DenoiseSameSurface( guide, sampleGuide, 0 ) ) {
+				continue;
+			}
+			float rgb[3], color[3];
+			PT_DenoiseTAAContribution( input, radiance, diffuseRadiance, specularRadiance, volumeRadiance, neighbor * 4, rgb );
+			PT_DenoiseTAACoordinates( rgb, color );
+			for ( int c = 0; c < 3; c++ ) {
+				mean[c] += color[c];
+				square[c] += color[c] * color[c];
+				lower[c] = fminf( lower[c], color[c] );
+				upper[c] = fmaxf( upper[c], color[c] );
+			}
+			count += 1.0f;
+		}
+	}
+	for ( int c = 0; c < 3; c++ ) {
+		mean[c] /= fmaxf( 1.0f, count );
+		const float sigma = sqrtf( fmaxf( 0.0f, square[c] / fmaxf( 1.0f, count ) - mean[c] * mean[c] ) );
+		// Include the current sample so stable high-contrast texture texels are not clipped.
+		const float lo = fminf( center[c], fmaxf( lower[c], mean[c] - sigma ) );
+		const float hi = fmaxf( center[c], fminf( upper[c], mean[c] + sigma ) );
+		history[c]	   = center[c] + 0.9f * ( fminf( hi, fmaxf( lo, history[c] ) ) - center[c] );
+	}
+	const float reconstructed[3] = { history[0] + history[1] - history[2], history[0] + history[2], history[0] - history[1] - history[2] };
+	for ( int c = 0; c < 3; c++ ) {
+		historyOutput[index + c] = fmaxf( 0.0f, reconstructed[c] );
+		output[index + c]		 = historyOutput[index + c] + fmaxf( 0.0f, input[index + c] - current[c] );
+	}
 }
 
 /*
@@ -491,46 +909,72 @@ SVGFDenoiseDebugKernel
 */
 __global__ void SVGFDenoiseDebugKernel(
 	const ptCudaDenoiseGuide_t *guides, const float *moments, const float *history,
-	unsigned char *output, int width, int height, int debug, int progressive
-) {
+	unsigned char *output, int width, int height, int debug, int progressive ) {
 	const int x = blockIdx.x * blockDim.x + threadIdx.x;
 	const int y = blockIdx.y * blockDim.y + threadIdx.y;
-	if ( x >= width || y >= height ) return;
+	if ( x >= width || y >= height ) {
+		return;
+	}
 	const int pixel = y * width + x, index = pixel * 4;
-	float color[3] = {};
+	float	  color[3] = {};
 	if ( debug == 1 ) {
 		const int coverage = guides[pixel].coverage;
-		color[0] = coverage >= PT_DENOISE_DYNAMIC ? 1.0f : 0.0f;
-		color[1] = coverage == PT_DENOISE_STATIC || coverage == PT_DENOISE_DYNAMIC || coverage == PT_DENOISE_MIXED ? 1.0f : 0.0f;
-		color[2] = coverage == PT_DENOISE_OVERLAY ? 1.0f : 0.0f;
-		if ( coverage == PT_DENOISE_MIXED ) color[1] = 0.4f;
+		color[0]		   = coverage >= PT_DENOISE_DYNAMIC ? 1.0f : 0.0f;
+		color[1]		   = coverage == PT_DENOISE_STATIC || coverage == PT_DENOISE_DYNAMIC || coverage == PT_DENOISE_MIXED ? 1.0f : 0.0f;
+		color[2]		   = coverage == PT_DENOISE_OVERLAY ? 1.0f : 0.0f;
+		if ( coverage == PT_DENOISE_MIXED ) {
+			color[1] = 0.4f;
+		}
 	} else if ( guides[pixel].depth > 0.0f ) {
 		if ( debug == 2 ) {
 			const float t = fminf( 1.0f, fmaxf( 0.0f, ( moments[index + 2] - 1.0f ) / 31.0f ) );
-			color[0] = 1.0f - t;
-			color[1] = t;
+			color[0]	  = 1.0f - t;
+			color[1]	  = t;
 		} else if ( debug == 3 ) {
-			const float variance = sqrtf( fmaxf( 0.0f, progressive
-				? moments[index + 1] - moments[index] * moments[index] : history[index + 3] ) );
+			const float variance = sqrtf( fmaxf( 0.0f, progressive ? moments[index + 1] - moments[index] * moments[index] : history[index + 3] ) );
 			const float relative = variance / fmaxf( 0.05f, progressive ? moments[index] : PT_DenoiseLuminance( history + index ) );
 			color[0] = color[1] = color[2] = relative / ( 1.0f + relative );
 		} else {
 			const int reason = (int)moments[index + 3];
 			switch ( reason ) {
-				case PT_DENOISE_REUSED: color[1] = 1.0f; break;
-				case PT_DENOISE_RESET: color[0] = color[2] = 1.0f; break;
-				case PT_DENOISE_NO_MOTION: color[0] = color[1] = 1.0f; break;
-				case PT_DENOISE_OFFSCREEN: color[2] = 1.0f; break;
-				case PT_DENOISE_DEPTH: color[0] = 1.0f; break;
-				case PT_DENOISE_NORMAL: color[1] = color[2] = 1.0f; break;
-				case PT_DENOISE_MATERIAL: color[0] = 1.0f; color[1] = 0.5f; break;
-				case PT_DENOISE_REFLECTANCE: color[0] = 0.5f; color[2] = 1.0f; break;
-				case PT_DENOISE_LIGHTING: color[0] = color[1] = color[2] = 1.0f; break;
-				case PT_DENOISE_NO_SAMPLES: color[0] = color[1] = color[2] = 0.5f; break;
+				case PT_DENOISE_REUSED:
+					color[1] = 1.0f;
+					break;
+				case PT_DENOISE_RESET:
+					color[0] = color[2] = 1.0f;
+					break;
+				case PT_DENOISE_NO_MOTION:
+					color[0] = color[1] = 1.0f;
+					break;
+				case PT_DENOISE_OFFSCREEN:
+					color[2] = 1.0f;
+					break;
+				case PT_DENOISE_DEPTH:
+					color[0] = 1.0f;
+					break;
+				case PT_DENOISE_NORMAL:
+					color[1] = color[2] = 1.0f;
+					break;
+				case PT_DENOISE_MATERIAL:
+					color[0] = 1.0f;
+					color[1] = 0.5f;
+					break;
+				case PT_DENOISE_REFLECTANCE:
+					color[0] = 0.5f;
+					color[2] = 1.0f;
+					break;
+				case PT_DENOISE_LIGHTING:
+					color[0] = color[1] = color[2] = 1.0f;
+					break;
+				case PT_DENOISE_NO_SAMPLES:
+					color[0] = color[1] = color[2] = 0.5f;
+					break;
 			}
 		}
 	}
-	for ( int c = 0; c < 3; c++ ) output[index + c] = (unsigned char)( color[c] * 255.0f + 0.5f );
+	for ( int c = 0; c < 3; c++ ) {
+		output[index + c] = (unsigned char)( color[c] * 255.0f + 0.5f );
+	}
 	output[index + 3] = 255;
 }
 

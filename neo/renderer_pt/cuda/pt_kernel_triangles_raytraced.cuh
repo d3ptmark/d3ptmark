@@ -17,12 +17,11 @@ BVH shadow ray test
 __device__ __forceinline__ bool TraceShadowRay_RT(
 	float oX, float oY, float oZ,
 	float dX, float dY, float dZ,
-	float maxDist,
-	const ptVertex_t *vertices,
+	float				maxDist,
+	const ptVertex_t   *vertices,
 	const ptTriangle_t *triangles,
-	const int *triIndices,
-	const ptBVHNode_t *bvhNodes
-) {
+	const int		   *triIndices,
+	const ptBVHNode_t  *bvhNodes ) {
 	float idX = 1.0f / ( fabsf( dX ) > 1e-8f ? dX : copysignf( 1e-8f, dX ) );
 	float idY = 1.0f / ( fabsf( dY ) > 1e-8f ? dY : copysignf( 1e-8f, dY ) );
 	float idZ = 1.0f / ( fabsf( dZ ) > 1e-8f ? dZ : copysignf( 1e-8f, dZ ) );
@@ -38,9 +37,9 @@ __device__ __forceinline__ bool TraceShadowRay_RT(
 		if ( nd.leftChild == -1 ) {
 			// Leaf
 			for ( int i = 0; i < nd.primitiveCount; i++ ) {
-				int ti = triIndices[nd.firstPrimitive + i];
-				float t = IntersectTriangle_Simple( oX, oY, oZ, dX, dY, dZ,
-												   vertices, triangles[ti] );
+				int	  ti = triIndices[nd.firstPrimitive + i];
+				float t	 = IntersectTriangle_Simple( oX, oY, oZ, dX, dY, dZ,
+													 vertices, triangles[ti] );
 				if ( t > 0.001f && t < maxDist ) {
 					return true;
 				}
@@ -62,20 +61,19 @@ BVH closest-hit traversal with barycentric output
 __device__ __forceinline__ float TraceRay_RT(
 	float oX, float oY, float oZ,
 	float dX, float dY, float dZ,
-	const ptVertex_t *vertices,
+	const ptVertex_t   *vertices,
 	const ptTriangle_t *triangles,
-	const int *triIndices,
-	const ptBVHNode_t *bvhNodes,
-	int &outTriIdx,
-	float &outU,
-	float &outV
-) {
+	const int		   *triIndices,
+	const ptBVHNode_t  *bvhNodes,
+	int				   &outTriIdx,
+	float			   &outU,
+	float			   &outV ) {
 	float idX = 1.0f / ( fabsf( dX ) > 1e-8f ? dX : copysignf( 1e-8f, dX ) );
 	float idY = 1.0f / ( fabsf( dY ) > 1e-8f ? dY : copysignf( 1e-8f, dY ) );
 	float idZ = 1.0f / ( fabsf( dZ ) > 1e-8f ? dZ : copysignf( 1e-8f, dZ ) );
 
 	float nearest = 1e30f;
-	outTriIdx = -1;
+	outTriIdx	  = -1;
 
 	for ( int ni = 0; ni >= 0; ) {
 		const ptBVHNode_t &nd = bvhNodes[ni];
@@ -88,15 +86,15 @@ __device__ __forceinline__ float TraceRay_RT(
 		if ( nd.leftChild == -1 ) {
 			// leaf
 			for ( int i = 0; i < nd.primitiveCount; i++ ) {
-				int ti = triIndices[nd.firstPrimitive + i];
+				int	  ti = triIndices[nd.firstPrimitive + i];
 				float bu, bv;
 				float t = IntersectTriangleUV_Simple( oX, oY, oZ, dX, dY, dZ,
-													 vertices, triangles[ti], bu, bv );
+													  vertices, triangles[ti], bu, bv );
 				if ( t > 0.0f && t < nearest ) {
-					nearest = t;
+					nearest	  = t;
 					outTriIdx = ti;
-					outU = bu;
-					outV = bv;
+					outU	  = bu;
+					outV	  = bv;
 				}
 			}
 			ni = nd.escapeIndex;
@@ -113,17 +111,16 @@ TriangleDrawRayTracedKernel
 ========================
 */
 __global__ void TriangleDrawRayTracedKernel(
-	const ptVertex_t *vertices,
-	const ptTriangle_t *triangles,
-	const ptBVHNode_t *bvhNodes,
-	const int *triIndices,
-	const ptMaterial_t *materials,
-	const cudaTexture_t *textures,
-	const ptLight_t *lights,
-	int numLights,
-	float *framebuffer,
-	const ptRenderParams_t params
-) {
+	const ptVertex_t	  *vertices,
+	const ptTriangle_t	  *triangles,
+	const ptBVHNode_t	  *bvhNodes,
+	const int			  *triIndices,
+	const ptMaterial_t	  *materials,
+	const cudaTexture_t	  *textures,
+	const ptLight_t		  *lights,
+	int					   numLights,
+	float				  *framebuffer,
+	const ptRenderParams_t params ) {
 	PT_UNPACK_RENDER_PARAMS( params );
 	int x = blockIdx.x * blockDim.x + threadIdx.x;
 	int y = blockIdx.y * blockDim.y + threadIdx.y;
@@ -138,7 +135,7 @@ __global__ void TriangleDrawRayTracedKernel(
 	float halfTanX = tanf( fov * 0.5f * 3.14159265f / 180.0f );
 	float halfTanY = tanf( fovY * 0.5f * 3.14159265f / 180.0f );
 
-	float su = ( 2.0f * ( (float)x + 0.5f ) / (float)width  - 1.0f ) * halfTanX;
+	float su = ( 2.0f * ( (float)x + 0.5f ) / (float)width - 1.0f ) * halfTanX;
 	float sv = ( 2.0f * ( (float)y + 0.5f ) / (float)height - 1.0f ) * halfTanY;
 
 	float rayDirX = cameraForward[0] + su * cameraRight[0] + sv * cameraUp[0];
@@ -158,21 +155,21 @@ __global__ void TriangleDrawRayTracedKernel(
 	float colorR = 0.0f, colorG = 0.0f, colorB = 0.0f;
 	float throughR = 1.0f, throughG = 1.0f, throughB = 1.0f;
 
-	const int MAX_BOUNCES = 4;
-	const float SPECULAR_POWER = 64.0f;
-	const float REFLECTIVITY = 0.15f;
-	int alphaSkips = 0;
-	const int MAX_ALPHA_SKIPS = 8;
-	float biasOffset = fmaxf( rayOffset, 0.01f );
+	const int	MAX_BOUNCES		= 4;
+	const float SPECULAR_POWER	= 64.0f;
+	const float REFLECTIVITY	= 0.15f;
+	int			alphaSkips		= 0;
+	const int	MAX_ALPHA_SKIPS = 8;
+	float		biasOffset		= fmaxf( rayOffset, 0.01f );
 
 	for ( int bounce = 0; bounce < MAX_BOUNCES; bounce++ ) {
 
-		int hitIdx;
+		int	  hitIdx;
 		float hitU, hitV;
 		float hitT = TraceRay_RT( rayOrigX, rayOrigY, rayOrigZ,
-								 rayDirX, rayDirY, rayDirZ,
-								 vertices, triangles, triIndices, bvhNodes,
-								 hitIdx, hitU, hitV );
+								  rayDirX, rayDirY, rayDirZ,
+								  vertices, triangles, triIndices, bvhNodes,
+								  hitIdx, hitU, hitV );
 
 		if ( hitIdx < 0 ) {
 			// sky / miss — use sky color parameters
@@ -180,14 +177,14 @@ __global__ void TriangleDrawRayTracedKernel(
 			float skyR, skyG, skyB;
 			if ( upDot > 0.0f ) {
 				float t = fminf( upDot, 1.0f );
-				skyR = skyColorHorizon[0] * ( 1.0f - t ) + skyColorZenith[0] * t;
-				skyG = skyColorHorizon[1] * ( 1.0f - t ) + skyColorZenith[1] * t;
-				skyB = skyColorHorizon[2] * ( 1.0f - t ) + skyColorZenith[2] * t;
+				skyR	= skyColorHorizon[0] * ( 1.0f - t ) + skyColorZenith[0] * t;
+				skyG	= skyColorHorizon[1] * ( 1.0f - t ) + skyColorZenith[1] * t;
+				skyB	= skyColorHorizon[2] * ( 1.0f - t ) + skyColorZenith[2] * t;
 			} else {
 				float t = fminf( -upDot, 1.0f );
-				skyR = skyColorHorizon[0] * ( 1.0f - t ) + skyColorGround[0] * t;
-				skyG = skyColorHorizon[1] * ( 1.0f - t ) + skyColorGround[1] * t;
-				skyB = skyColorHorizon[2] * ( 1.0f - t ) + skyColorGround[2] * t;
+				skyR	= skyColorHorizon[0] * ( 1.0f - t ) + skyColorGround[0] * t;
+				skyG	= skyColorHorizon[1] * ( 1.0f - t ) + skyColorGround[1] * t;
+				skyB	= skyColorHorizon[2] * ( 1.0f - t ) + skyColorGround[2] * t;
 			}
 			colorR += throughR * skyR * skyIntensity;
 			colorG += throughG * skyG * skyIntensity;
@@ -196,26 +193,26 @@ __global__ void TriangleDrawRayTracedKernel(
 		}
 
 		const ptTriangle_t &tri = triangles[hitIdx];
-		int i0 = tri.vertexIndices[0];
-		int i1 = tri.vertexIndices[1];
-		int i2 = tri.vertexIndices[2];
+		int					i0	= tri.vertexIndices[0];
+		int					i1	= tri.vertexIndices[1];
+		int					i2	= tri.vertexIndices[2];
 
 		float w0 = 1.0f - hitU - hitV;
 		float w1 = hitU;
 		float w2 = hitV;
 
 		// interpolate surface normal
-		float nx = w0 * vertices[i0].normal[0] + w1 * vertices[i1].normal[0] + w2 * vertices[i2].normal[0];
-		float ny = w0 * vertices[i0].normal[1] + w1 * vertices[i1].normal[1] + w2 * vertices[i2].normal[1];
-		float nz = w0 * vertices[i0].normal[2] + w1 * vertices[i1].normal[2] + w2 * vertices[i2].normal[2];
+		float nx  = w0 * vertices[i0].normal[0] + w1 * vertices[i1].normal[0] + w2 * vertices[i2].normal[0];
+		float ny  = w0 * vertices[i0].normal[1] + w1 * vertices[i1].normal[1] + w2 * vertices[i2].normal[1];
+		float nz  = w0 * vertices[i0].normal[2] + w1 * vertices[i1].normal[2] + w2 * vertices[i2].normal[2];
 		float nIL = rsqrtf( nx * nx + ny * ny + nz * nz + 1e-12f );
 		nx *= nIL;
 		ny *= nIL;
 		nz *= nIL;
 
 		// interpolate texcoord
-		float tu = w0 * vertices[i0].texcoord[0] + w1 * vertices[i1].texcoord[0] + w2 * vertices[i2].texcoord[0];
-		float tv = w0 * vertices[i0].texcoord[1] + w1 * vertices[i1].texcoord[1] + w2 * vertices[i2].texcoord[1];
+		float		tu	  = w0 * vertices[i0].texcoord[0] + w1 * vertices[i1].texcoord[0] + w2 * vertices[i2].texcoord[0];
+		float		tv	  = w0 * vertices[i0].texcoord[1] + w1 * vertices[i1].texcoord[1] + w2 * vertices[i2].texcoord[1];
 		const float rawTu = tu;
 		const float rawTv = tv;
 
@@ -225,14 +222,16 @@ __global__ void TriangleDrawRayTracedKernel(
 		float pZ = rayOrigZ + rayDirZ * hitT;
 
 		// material lookup
-		const ptMaterial_t &mat = materials[tri.materialIndex];
-		float albR = mat.albedo[0];
-		float albG = mat.albedo[1];
-		float albB = mat.albedo[2];
-		float alpha = 1.0f;
+		const ptMaterial_t &mat	  = materials[tri.materialIndex];
+		float				albR  = mat.albedo[0];
+		float				albG  = mat.albedo[1];
+		float				albB  = mat.albedo[2];
+		float				alpha = 1.0f;
 
 		const bool maskedAdditive = mat.additiveUsesAlpha == PT_ADDITIVE_LOCAL_MASK;
-		if ( mat.blendMode == PT_BLEND_MODULATE_INVERSE || maskedAdditive ) PT_ApplyTexTransform( mat, tu, tv );
+		if ( mat.blendMode == PT_BLEND_MODULATE_INVERSE || maskedAdditive ) {
+			PT_ApplyTexTransform( mat, tu, tv );
+		}
 		if ( mat.albedoTexture >= 0 ) {
 			float texColor[4];
 			if ( mat.blendMode == PT_BLEND_MODULATE_INVERSE ) {
@@ -248,9 +247,9 @@ __global__ void TriangleDrawRayTracedKernel(
 		if ( maskedAdditive ) {
 			float color[4] = { albR, albG, albB, alpha };
 			PT_ApplyVertexColor( mat, vertices, tri, w0, w1, w2, color );
-			albR = color[0];
-			albG = color[1];
-			albB = color[2];
+			albR  = color[0];
+			albG  = color[1];
+			albB  = color[2];
 			alpha = PT_AdditiveMaskAlpha( mat, textures, vertices, tri, w0, w1, w2, rawTu, rawTv );
 		}
 		if ( mat.blendMode == PT_BLEND_MODULATE_INVERSE ) {
@@ -264,7 +263,9 @@ __global__ void TriangleDrawRayTracedKernel(
 			rayOrigZ = pZ + rayDirZ * biasOffset;
 			bounce--;
 			alphaSkips++;
-			if ( alphaSkips >= MAX_ALPHA_SKIPS ) break;
+			if ( alphaSkips >= MAX_ALPHA_SKIPS ) {
+				break;
+			}
 			continue;
 		}
 
@@ -290,7 +291,7 @@ __global__ void TriangleDrawRayTracedKernel(
 
 		// lit noshadows decal overlays — blend over and continue
 		if ( PT_IsLitDecal( mat ) && alphaSkips < MAX_ALPHA_SKIPS ) {
-			float lum = albR * 0.2126f + albG * 0.7152f + albB * 0.0722f;
+			float lum		 = albR * 0.2126f + albG * 0.7152f + albB * 0.0722f;
 			float decalAlpha = ( lum < 0.02f ) ? 0.0f : alpha;
 
 			if ( decalAlpha > 0.05f ) {
@@ -390,15 +391,17 @@ __global__ void TriangleDrawRayTracedKernel(
 		// emission contribution
 		float emission[3];
 		PT_SampleEmission( mat, textures, vertices, tri, w0, w1, w2, rawTu, rawTv, emission );
-		float emitR = emission[0] * emissionBoost;
-		float emitG = emission[1] * emissionBoost;
-		float emitB = emission[2] * emissionBoost;
+		float emitR	  = emission[0] * emissionBoost;
+		float emitG	  = emission[1] * emissionBoost;
+		float emitB	  = emission[2] * emissionBoost;
 		float emitLum = emitR * 0.2126f + emitG * 0.7152f + emitB * 0.0722f;
 		if ( emitLum > 0.001f ) {
 			colorR += throughR * emitR;
 			colorG += throughG * emitG;
 			colorB += throughB * emitB;
-			if ( emitLum > 0.5f ) break;
+			if ( emitLum > 0.5f ) {
+				break;
+			}
 		}
 
 		// view direction (toward camera)
@@ -413,12 +416,12 @@ __global__ void TriangleDrawRayTracedKernel(
 		for ( int li = 0; li < numLights; li++ ) {
 			const ptLight_t &light = lights[li];
 			if ( light.type == PT_LIGHT_AREA ) {
-				continue;  // area-light sampling is implemented in path-tracing mode
+				continue; // area-light sampling is implemented in path-tracing mode
 			}
 
 			float lX, lY, lZ;
 			float shadowDist;
-			float atten = 0.0f;
+			float atten		= 0.0f;
 			float lightColR = light.color[0];
 			float lightColG = light.color[1];
 			float lightColB = light.color[2];
@@ -429,21 +432,23 @@ __global__ void TriangleDrawRayTracedKernel(
 				float toL_y = light.position[1] - pY;
 				float toL_z = light.position[2] - pZ;
 
-				float dSq = toL_x * toL_x + toL_y * toL_y + toL_z * toL_z;
-				float d = sqrtf( dSq + 1e-12f );
-				float iD = 1.0f / d;
-				lX = toL_x * iD;
-				lY = toL_y * iD;
-				lZ = toL_z * iD;
+				float dSq  = toL_x * toL_x + toL_y * toL_y + toL_z * toL_z;
+				float d	   = sqrtf( dSq + 1e-12f );
+				float iD   = 1.0f / d;
+				lX		   = toL_x * iD;
+				lY		   = toL_y * iD;
+				lZ		   = toL_z * iD;
 				shadowDist = d;
 
 				float R = light.radius;
-				if ( d >= R ) continue;
+				if ( d >= R ) {
+					continue;
+				}
 
-				float ratio = d / R;
+				float ratio	  = d / R;
 				float falloff = 1.0f - ratio * ratio;
-				falloff = falloff * falloff;
-				atten = light.intensity * falloff;
+				falloff		  = falloff * falloff;
+				atten		  = light.intensity * falloff;
 
 			} else if ( light.type == 1 ) {
 				// directional light
@@ -457,7 +462,7 @@ __global__ void TriangleDrawRayTracedKernel(
 				lZ *= dIL;
 
 				shadowDist = 10000.0f;
-				atten = light.intensity;
+				atten	   = light.intensity;
 
 			} else {
 				// projected / spot light (type == 2)
@@ -465,30 +470,32 @@ __global__ void TriangleDrawRayTracedKernel(
 				float toL_y = light.position[1] - pY;
 				float toL_z = light.position[2] - pZ;
 
-				float dSq = toL_x * toL_x + toL_y * toL_y + toL_z * toL_z;
-				float d = sqrtf( dSq + 1e-12f );
-				float iD = 1.0f / d;
-				lX = toL_x * iD;
-				lY = toL_y * iD;
-				lZ = toL_z * iD;
+				float dSq  = toL_x * toL_x + toL_y * toL_y + toL_z * toL_z;
+				float d	   = sqrtf( dSq + 1e-12f );
+				float iD   = 1.0f / d;
+				lX		   = toL_x * iD;
+				lY		   = toL_y * iD;
+				lZ		   = toL_z * iD;
 				shadowDist = d;
 
 				float R = light.radius;
-				if ( d >= R ) continue;
+				if ( d >= R ) {
+					continue;
+				}
 
-				float ratio = d / R;
-				float falloff = 1.0f - ratio * ratio;
-				falloff = falloff * falloff;
+				float ratio		= d / R;
+				float falloff	= 1.0f - ratio * ratio;
+				falloff			= falloff * falloff;
 				float distAtten = falloff;
 
 				// cone attenuation
 				float negLX = -lX, negLY = -lY, negLZ = -lZ;
-				float spotCos = negLX * light.direction[0] + negLY * light.direction[1] + negLZ * light.direction[2];
+				float spotCos	   = negLX * light.direction[0] + negLY * light.direction[1] + negLZ * light.direction[2];
 				float cosHalfAngle = cosf( light.coneAngle );
 
 				float coneAtten = 0.0f;
 				if ( spotCos > cosHalfAngle ) {
-					float t = ( spotCos - cosHalfAngle ) / ( 1.0f - cosHalfAngle + 1e-6f );
+					float t	  = ( spotCos - cosHalfAngle ) / ( 1.0f - cosHalfAngle + 1e-6f );
 					coneAtten = powf( t, light.coneFalloff );
 				} else {
 					continue;
@@ -499,7 +506,7 @@ __global__ void TriangleDrawRayTracedKernel(
 				// projected texture modulation
 				if ( light.projectedTextureIndex >= 0 ) {
 					float localX = toL_x * light.right[0] + toL_y * light.right[1] + toL_z * light.right[2];
-					float localY = toL_x * light.up[0]    + toL_y * light.up[1]    + toL_z * light.up[2];
+					float localY = toL_x * light.up[0] + toL_y * light.up[1] + toL_z * light.up[2];
 					float localZ = toL_x * light.direction[0] + toL_y * light.direction[1] + toL_z * light.direction[2];
 
 					if ( localZ > 0.001f ) {
@@ -517,7 +524,9 @@ __global__ void TriangleDrawRayTracedKernel(
 				}
 			}
 
-			if ( atten <= 0.0f ) continue;
+			if ( atten <= 0.0f ) {
+				continue;
+			}
 
 			// shadow ray
 			float sOx = pX + nx * biasOffset;
@@ -525,7 +534,7 @@ __global__ void TriangleDrawRayTracedKernel(
 			float sOz = pZ + nz * biasOffset;
 
 			if ( TraceShadowRay_RT( sOx, sOy, sOz, lX, lY, lZ, shadowDist,
-								  vertices, triangles, triIndices, bvhNodes ) ) {
+									vertices, triangles, triIndices, bvhNodes ) ) {
 				continue;
 			}
 
@@ -537,16 +546,16 @@ __global__ void TriangleDrawRayTracedKernel(
 			diffB += lightColB * NdotL * atten;
 
 			// Blinn-Phong specular
-			float hX = lX + vX;
-			float hY = lY + vY;
-			float hZ = lZ + vZ;
+			float hX  = lX + vX;
+			float hY  = lY + vY;
+			float hZ  = lZ + vZ;
 			float hIL = rsqrtf( hX * hX + hY * hY + hZ * hZ + 1e-12f );
 			hX *= hIL;
 			hY *= hIL;
 			hZ *= hIL;
 
 			float NdotH = fmaxf( nx * hX + ny * hY + nz * hZ, 0.0f );
-			float spec = powf( NdotH, SPECULAR_POWER );
+			float spec	= powf( NdotH, SPECULAR_POWER );
 
 			specR += lightColR * spec * atten;
 			specG += lightColG * spec * atten;
@@ -566,9 +575,9 @@ __global__ void TriangleDrawRayTracedKernel(
 
 		// Reflection ray for next bounce
 		float RdotN = rayDirX * nx + rayDirY * ny + rayDirZ * nz;
-		rayDirX = rayDirX - 2.0f * RdotN * nx;
-		rayDirY = rayDirY - 2.0f * RdotN * ny;
-		rayDirZ = rayDirZ - 2.0f * RdotN * nz;
+		rayDirX		= rayDirX - 2.0f * RdotN * nx;
+		rayDirY		= rayDirY - 2.0f * RdotN * ny;
+		rayDirZ		= rayDirZ - 2.0f * RdotN * nz;
 
 		rayOrigX = pX + nx * biasOffset;
 		rayOrigY = pY + ny * biasOffset;

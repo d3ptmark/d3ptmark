@@ -674,6 +674,9 @@ void R_LinkLightSurf( const drawSurf_t **link, const srfTriangles_t *tri, const 
 
 	drawSurf = (drawSurf_t *)R_FrameAlloc( sizeof( *drawSurf ) );
 
+#ifdef HAVE_PATHTRACER
+	memset( &drawSurf->pathTracerMotion, 0, sizeof( drawSurf->pathTracerMotion ) );
+#endif
 	drawSurf->geo = tri;
 	drawSurf->space = space;
 	drawSurf->material = shader;
@@ -1188,6 +1191,52 @@ idRenderModel *R_EntityDefDynamicModel( idRenderEntityLocal *def ) {
 	return def->dynamicModel;
 }
 
+#ifdef HAVE_PATHTRACER
+static void R_SnapshotPathTracerMotion( drawSurf_t *drawSurf ) {
+	extern idCVar r_ptDraw;
+	if ( !r_ptDraw.GetBool() ) {
+		return;
+	}
+	ptDrawSurfMotion_t &snapshot = drawSurf->pathTracerMotion;
+	const idRenderEntityLocal *entity = drawSurf->space ? drawSurf->space->entityDef : NULL;
+	const srfTriangles_t *tri = drawSurf->geo;
+	if ( !entity ) {
+		return;
+	}
+	const idRenderModel *model = entity->parms.hModel;
+	snapshot.entityGeneration = entity->pathTracerGeneration;
+	snapshot.model = model;
+	snapshot.geometry = tri;
+	snapshot.ambientSurface = tri ? tri->ambientSurface : NULL;
+	snapshot.material = drawSurf->material;
+	snapshot.noShadow = entity->parms.noShadow;
+	snapshot.materialDeform = drawSurf->material && drawSurf->material->Deform() != DFRM_NONE;
+	snapshot.staticWorld = model && model->IsStaticWorldModel();
+	if ( !model || !tri || snapshot.materialDeform ) {
+		return;
+	}
+
+	const idRenderModel *owner = NULL;
+	if ( model->IsDynamicModel() == DM_STATIC ) {
+		owner = model;
+	} else if ( model->IsDynamicModel() == DM_CACHED && tri->deformedSurface
+		&& r_useCachedDynamicModels.GetBool() ) {
+		// R_AddAmbientDrawsurfs runs after R_EntityDefDynamicModel has
+		// instantiated the cached model and completed its surface updates.
+		owner = entity->cachedDynamicModel;
+	}
+	snapshot.geometryOwner = owner;
+	snapshot.topologySource = tri->deformedSurface ? tri->indexes : NULL;
+	for ( int i = 0; owner && i < owner->NumSurfaces(); i++ ) {
+		const modelSurface_t *surface = owner->Surface( i );
+		if ( surface && surface->geometry == tri ) {
+			snapshot.residentGeometry = true;
+			break;
+		}
+	}
+}
+#endif
+
 /*
 =================
 R_AddDrawSurf
@@ -1202,6 +1251,9 @@ void R_AddDrawSurf( const srfTriangles_t *tri, const viewEntity_t *space, const 
 	float			generatedShaderParms[MAX_ENTITY_SHADER_PARMS];
 
 	drawSurf = (drawSurf_t *)R_FrameAlloc( sizeof( *drawSurf ) );
+#ifdef HAVE_PATHTRACER
+	memset( &drawSurf->pathTracerMotion, 0, sizeof( drawSurf->pathTracerMotion ) );
+#endif
 	drawSurf->geo = tri;
 	drawSurf->space = space;
 	drawSurf->material = shader;
@@ -1294,6 +1346,9 @@ void R_AddDrawSurf( const srfTriangles_t *tri, const viewEntity_t *space, const 
 
 	// check for deformations
 	R_DeformDrawSurf( drawSurf );
+#ifdef HAVE_PATHTRACER
+	R_SnapshotPathTracerMotion( drawSurf );
+#endif
 
 	// skybox surfaces need a dynamic texgen
 	switch( shader->Texgen() ) {

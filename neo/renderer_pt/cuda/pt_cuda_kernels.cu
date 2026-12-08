@@ -10,11 +10,16 @@
 #include "renderer_pt/cuda/pt_kernel_denoising.cuh"
 #include "renderer_pt/cuda/pt_cuda_postprocess.cuh"
 
+/*
+========================
+LaunchPostprocessKernel
+========================
+*/
 extern "C" cudaError_t LaunchPostprocessKernel( const ptCudaPostprocessBuffers_t *buffers, const float *hdr,
-											  const ptRenderParams_t *params, cudaStream_t stream ) {
+												const ptRenderParams_t *params, cudaStream_t stream ) {
 	const ptRenderParams_t &p = *params;
 	return PT_Postprocess( *buffers, hdr, p.width, p.height, p.exposure, p.bloomThreshold,
-		p.bloomRadius, p.bloomStrength, p.lensFlareStrength, stream );
+						   p.bloomRadius, p.bloomStrength, p.lensFlareStrength, stream );
 }
 
 /*
@@ -72,18 +77,25 @@ extern "C" void LaunchPathTracingKernel( const ptCudaSceneView_t *scene, float *
 	}
 }
 
+/*
+========================
+LaunchDenoisingKernel
+========================
+*/
 extern "C" cudaError_t LaunchDenoisingKernel( const ptCudaDenoiseBuffers_t *buffers, const float *accumBuffer, float *filteredBuffer,
-											 const ptRenderParams_t *params, const ptRenderParams_t *previousParams,
-											 int frameSlot, int historyValid, cudaStream_t stream ) {
-	const ptRenderParams_t p = *params;
-	const ptCudaDenoiseBuffers_t &b = *buffers;
-	const int prev = frameSlot ^ 1;
-	const dim3 blockSize( TILE_SIZE, TILE_SIZE );
-	const dim3 gridSize( ( p.width + TILE_SIZE - 1 ) / TILE_SIZE, ( p.height + TILE_SIZE - 1 ) / TILE_SIZE );
+											  const ptRenderParams_t *params, const ptRenderParams_t *previousParams,
+											  int frameSlot, int historyValid, cudaStream_t stream ) {
+	const ptRenderParams_t		  p	   = *params;
+	const ptCudaDenoiseBuffers_t &b	   = *buffers;
+	const int					  prev = frameSlot ^ 1;
+	const dim3					  blockSize( TILE_SIZE, TILE_SIZE );
+	const dim3					  gridSize( ( p.width + TILE_SIZE - 1 ) / TILE_SIZE, ( p.height + TILE_SIZE - 1 ) / TILE_SIZE );
 	if ( p.captureTargetFrames > 0 ) {
 		SVGFCaptureGuidesKernel<<<gridSize, blockSize, 0, stream>>>( b.guides[frameSlot], b.guides[prev], p );
 		const cudaError_t error = cudaGetLastError();
-		if ( error != cudaSuccess ) return error;
+		if ( error != cudaSuccess ) {
+			return error;
+		}
 	}
 	bool volumeHistoryValid = historyValid != 0;
 	// Fog is view dependent and the physical medium moves with the camera.
@@ -106,21 +118,29 @@ extern "C" cudaError_t LaunchDenoisingKernel( const ptCudaDenoiseBuffers_t *buff
 				signal == 2 ? ( volumeHistoryValid ? 1 : 0 ) : historyValid, signal );
 		}
 		cudaError_t error = cudaGetLastError();
-		if ( error != cudaSuccess ) return error;
-		if ( signal == 2 && p.captureTargetFrames > 0 ) {
-			SVGFBootstrapVolumeVarianceKernel<<<gridSize, blockSize, 0, stream>>>(
-				filteredBuffer, b.guides[frameSlot], s.moments[frameSlot], p.width, p.height, p.frameIndex );
+		if ( error != cudaSuccess ) {
+			return error;
+		}
+		if ( p.captureTargetFrames > 0 && p.frameIndex < 3 ) {
+			SVGFBootstrapVarianceKernel<<<gridSize, blockSize, 0, stream>>>(
+				filteredBuffer, b.guides[frameSlot], s.moments[frameSlot], p.width, p.height, signal );
 			error = cudaGetLastError();
-			if ( error != cudaSuccess ) return error;
+			if ( error != cudaSuccess ) {
+				return error;
+			}
 		}
 		const float *input = filteredBuffer;
 		for ( int iteration = 0; iteration < 4; iteration++ ) {
 			float *output = iteration == 0 ? s.history[frameSlot] : ( iteration == 2 ? filteredBuffer : b.scratch );
-			if ( p.captureTargetFrames > 0 ) output = iteration % 2 == 0 ? b.scratch : filteredBuffer;
+			if ( p.captureTargetFrames > 0 ) {
+				output = iteration % 2 == 0 ? b.scratch : filteredBuffer;
+			}
 			SVGFAtrousKernel<<<gridSize, blockSize, 0, stream>>>(
 				input, b.guides[frameSlot], output, p.width, p.height, 1 << iteration, p.denoiseStrength, signal );
 			error = cudaGetLastError();
-			if ( error != cudaSuccess ) return error;
+			if ( error != cudaSuccess ) {
+				return error;
+			}
 			input = output;
 		}
 		if ( signal < 2 ) {
@@ -136,16 +156,78 @@ extern "C" cudaError_t LaunchDenoisingKernel( const ptCudaDenoiseBuffers_t *buff
 				accumBuffer, b.guides[frameSlot], filteredBuffer, p.width, p.height, p.denoiseDebug, p.captureTargetFrames > 0 );
 		}
 		error = cudaGetLastError();
-		if ( error != cudaSuccess ) return error;
+		if ( error != cudaSuccess ) {
+			return error;
+		}
 	}
-	return cudaSuccess;
+	return LaunchTemporalAAKernel( buffers, filteredBuffer, filteredBuffer, params, previousParams,
+								   frameSlot, historyValid, stream );
 }
 
-extern "C" cudaError_t LaunchDenoisingDebugKernel( const ptCudaDenoiseBuffers_t *buffers, unsigned char *output,
-												  const ptRenderParams_t *params, int frameSlot, cudaStream_t stream ) {
-	const ptRenderParams_t &p = *params;
+/*
+========================
+LaunchTemporalAAKernel
+========================
+*/
+extern "C" cudaError_t LaunchTemporalAAKernel( const ptCudaDenoiseBuffers_t *buffers, const float *inputBuffer,
+											   float *outputBuffer, const ptRenderParams_t *params,
+											   const ptRenderParams_t *previousParams, int frameSlot, int historyValid,
+											   cudaStream_t stream ) {
+	if ( !params || !previousParams || !buffers || !inputBuffer || !outputBuffer
+		 || params->width <= 0 || params->height <= 0 || frameSlot < 0 || frameSlot > 1 ) {
+		return cudaErrorInvalidValue;
+	}
+	const ptRenderParams_t p		  = *params;
+	const size_t		   colorBytes = (size_t)p.width * p.height * 4 * sizeof( float );
+	if ( p.denoiseTAA == 0 || p.captureTargetFrames > 0 || p.denoiseDebug != 0 ) {
+		return inputBuffer == outputBuffer ? cudaSuccess
+										   : cudaMemcpyAsync( outputBuffer, inputBuffer, colorBytes, cudaMemcpyDeviceToDevice, stream );
+	}
+	const ptCudaDenoiseBuffers_t &b	   = *buffers;
+	const int					  prev = frameSlot ^ 1;
+	if ( !b.scratch || !b.guides[frameSlot] || !b.guides[prev] || !b.taaHistory[frameSlot]
+		 || !b.taaHistory[prev] || !b.radiance || !b.filteredDiffuse || !b.filteredSpecular || inputBuffer == b.scratch
+		 || inputBuffer == b.taaHistory[frameSlot] || inputBuffer == b.taaHistory[prev]
+		 || b.taaHistory[frameSlot] == b.taaHistory[prev] || b.taaHistory[frameSlot] == b.scratch
+		 || b.taaHistory[prev] == b.scratch ) {
+		return cudaErrorInvalidValue;
+	}
+	for ( int signal = 0; signal < 3; signal++ ) {
+		if ( !b.signals[signal].moments[frameSlot] || !b.signals[signal].radiance ) {
+			return cudaErrorInvalidValue;
+		}
+	}
 	const dim3 blockSize( TILE_SIZE, TILE_SIZE );
 	const dim3 gridSize( ( p.width + TILE_SIZE - 1 ) / TILE_SIZE, ( p.height + TILE_SIZE - 1 ) / TILE_SIZE );
+	const int  valid = historyValid != 0 && previousParams->denoiseTAA != 0
+			 && previousParams->captureTargetFrames == 0 && previousParams->denoiseDebug == 0
+			 && previousParams->width == p.width && previousParams->height == p.height
+		 ? 1
+		 : 0;
+	SVGFTemporalAAKernel<<<gridSize, blockSize, 0, stream>>>(
+		inputBuffer, b.guides[frameSlot], b.guides[prev], b.taaHistory[prev],
+		b.signals[0].moments[frameSlot], b.signals[1].moments[frameSlot], b.signals[2].moments[frameSlot],
+		b.filteredDiffuse, b.filteredSpecular, b.scratch,
+		b.radiance, b.signals[0].radiance, b.signals[1].radiance, b.signals[2].radiance,
+		b.taaHistory[frameSlot], b.scratch, p, *previousParams, valid );
+	const cudaError_t error = cudaGetLastError();
+	if ( error != cudaSuccess ) {
+		return error;
+	}
+	return b.scratch == outputBuffer ? cudaSuccess
+									 : cudaMemcpyAsync( outputBuffer, b.scratch, colorBytes, cudaMemcpyDeviceToDevice, stream );
+}
+
+/*
+========================
+LaunchDenoisingDebugKernel
+========================
+*/
+extern "C" cudaError_t LaunchDenoisingDebugKernel( const ptCudaDenoiseBuffers_t *buffers, unsigned char *output,
+												   const ptRenderParams_t *params, int frameSlot, cudaStream_t stream ) {
+	const ptRenderParams_t		&p = *params;
+	const dim3					 blockSize( TILE_SIZE, TILE_SIZE );
+	const dim3					 gridSize( ( p.width + TILE_SIZE - 1 ) / TILE_SIZE, ( p.height + TILE_SIZE - 1 ) / TILE_SIZE );
 	const ptCudaDenoiseSignal_t &s = buffers->signals[p.denoiseDebugSignal == 2 ? 2 : ( p.denoiseDebugSignal == 1 ? 1 : 0 )];
 	SVGFDenoiseDebugKernel<<<gridSize, blockSize, 0, stream>>>(
 		buffers->guides[frameSlot], s.moments[frameSlot], s.history[frameSlot],

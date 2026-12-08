@@ -19,14 +19,13 @@
 ===============================================================================
 */
 __device__ __forceinline__ bool IntersectTriangleUV(
-	const float *orig,
-	const float *dir,
-	const ptVertex_t *vertices,
+	const float		   *orig,
+	const float		   *dir,
+	const ptVertex_t   *vertices,
 	const ptTriangle_t &tri,
-	float &t,
-	float &u,
-	float &v
-) {
+	float			   &t,
+	float			   &u,
+	float			   &v ) {
 	const float *p0 = vertices[tri.vertexIndices[0]].position;
 	const float *p1 = vertices[tri.vertexIndices[1]].position;
 	const float *p2 = vertices[tri.vertexIndices[2]].position;
@@ -37,17 +36,23 @@ __device__ __forceinline__ bool IntersectTriangleUV(
 	float h[3];
 	cross3( dir, e2, h );
 	const float a = dot3( e1, h );
-	if ( fabsf( a ) < 1e-8f ) return false;
+	if ( fabsf( a ) < 1e-8f ) {
+		return false;
+	}
 
-	const float f = 1.0f / a;
+	const float f	 = 1.0f / a;
 	const float s[3] = { orig[0] - p0[0], orig[1] - p0[1], orig[2] - p0[2] };
-	u = f * dot3( s, h );
-	if ( u < 0.0f || u > 1.0f ) return false;
+	u				 = f * dot3( s, h );
+	if ( u < 0.0f || u > 1.0f ) {
+		return false;
+	}
 
 	float q[3];
 	cross3( s, e1, q );
 	v = f * dot3( dir, q );
-	if ( v < 0.0f || u + v > 1.0f ) return false;
+	if ( v < 0.0f || u + v > 1.0f ) {
+		return false;
+	}
 
 	t = f * dot3( e2, q );
 	return true;
@@ -61,27 +66,26 @@ __device__ __forceinline__ bool IntersectTriangleUV(
 ===============================================================================
 */
 __device__ void PT_FillHitAttributes(
-	const ptRay_t &ray,
-	const ptVertex_t *vertices,
+	const ptRay_t	   &ray,
+	const ptVertex_t   *vertices,
 	const ptTriangle_t *triangles,
-	int triIdx,
-	float t,
-	float u,
-	float v,
-	ptHitInfo_t &hitInfo
-) {
+	int					triIdx,
+	float				t,
+	float				u,
+	float				v,
+	ptHitInfo_t		   &hitInfo ) {
 	const ptTriangle_t &tri = triangles[triIdx];
-	const ptVertex_t &v0 = vertices[tri.vertexIndices[0]];
-	const ptVertex_t &v1 = vertices[tri.vertexIndices[1]];
-	const ptVertex_t &v2 = vertices[tri.vertexIndices[2]];
-	const float w = 1.0f - u - v;
+	const ptVertex_t   &v0	= vertices[tri.vertexIndices[0]];
+	const ptVertex_t   &v1	= vertices[tri.vertexIndices[1]];
+	const ptVertex_t   &v2	= vertices[tri.vertexIndices[2]];
+	const float			w	= 1.0f - u - v;
 
 	hitInfo.hit = true;
-	hitInfo.t = t;
+	hitInfo.t	= t;
 	for ( int i = 0; i < 3; i++ ) {
 		hitInfo.position[i] = ray.origin[i] + t * ray.direction[i];
-		hitInfo.normal[i] = w * v0.normal[i] + u * v1.normal[i] + v * v2.normal[i];
-		hitInfo.tangent[i] = w * v0.tangent[i] + u * v1.tangent[i] + v * v2.tangent[i];
+		hitInfo.normal[i]	= w * v0.normal[i] + u * v1.normal[i] + v * v2.normal[i];
+		hitInfo.tangent[i]	= w * v0.tangent[i] + u * v1.tangent[i] + v * v2.tangent[i];
 		hitInfo.binormal[i] = w * v0.binormal[i] + u * v1.binormal[i] + v * v2.binormal[i];
 	}
 	normalize3( hitInfo.normal );
@@ -97,7 +101,7 @@ __device__ void PT_FillHitAttributes(
 
 	hitInfo.materialIndex = tri.materialIndex;
 	hitInfo.triangleIndex = triIdx;
-	hitInfo.triFlags = tri.flags;
+	hitInfo.triFlags	  = tri.flags;
 }
 
 /*
@@ -129,8 +133,8 @@ __device__ __forceinline__ bool PT_RayBox( const float *orig, const float *invD,
 	for ( int i = 0; i < 3; i++ ) {
 		const float t0 = ( b[i] - orig[i] ) * invD[i];
 		const float t1 = ( b[i + 3] - orig[i] ) * invD[i];
-		tmin = fmaxf( tmin, fminf( t0, t1 ) );
-		tmax = fminf( tmax, fmaxf( t0, t1 ) );
+		tmin		   = fmaxf( tmin, fminf( t0, t1 ) );
+		tmax		   = fminf( tmax, fmaxf( t0, t1 ) );
 	}
 	return tmin <= tmax;
 }
@@ -149,25 +153,24 @@ ignored, which lets rays leaving the weapon escape the geometry it clips.
 ========================
 */
 __device__ bool IntersectBVH(
-	const ptRay_t &ray,
-	const ptVertex_t *vertices,
+	const ptRay_t	   &ray,
+	const ptVertex_t   *vertices,
 	const ptTriangle_t *triangles,
-	const ptBVHNode_t *nodes,
-	const int *triIndices,
+	const ptBVHNode_t  *nodes,
+	const int		   *triIndices,
 	const ptMaterial_t *materials,
-	ptHitInfo_t &hitInfo
-) {
+	ptHitInfo_t		   &hitInfo ) {
 	float invD[3];
 	PT_InvDir( ray.direction, invD );
 
-	const bool seesWeapon = ( ray.flags & PT_RAY_SEES_WEAPON ) != 0;
-	const float worldMin = fmaxf( ray.tMin, ray.worldTMin );
-	const float weaponMax = fminf( ray.tMax, PT_WEAPON_REACH );
+	const bool	seesWeapon = ( ray.flags & PT_RAY_SEES_WEAPON ) != 0;
+	const float worldMin   = fmaxf( ray.tMin, ray.worldTMin );
+	const float weaponMax  = fminf( ray.tMax, PT_WEAPON_REACH );
 
 	float bestT = ray.tMax;
 	float bestU = 0.0f, bestV = 0.0f;
-	int bestTri = -1;
-	bool bestWeapon = false;
+	int	  bestTri	 = -1;
+	bool  bestWeapon = false;
 
 	for ( int nodeIdx = 0; nodeIdx >= 0; ) {
 		const ptBVHNode_t &node = nodes[nodeIdx];
@@ -184,9 +187,9 @@ __device__ bool IntersectBVH(
 		}
 
 		for ( int i = node.firstPrimitive; i < node.firstPrimitive + node.primitiveCount; i++ ) {
-			const int triIdx = triIndices[i];
-			const ptTriangle_t &tri = triangles[triIdx];
-			const bool isWeapon = ( tri.flags & PT_TRI_WEAPON ) != 0;
+			const int			triIdx	 = triIndices[i];
+			const ptTriangle_t &tri		 = triangles[triIdx];
+			const bool			isWeapon = ( tri.flags & PT_TRI_WEAPON ) != 0;
 			if ( isWeapon ? !seesWeapon : bestWeapon ) {
 				continue;
 			}
@@ -197,14 +200,16 @@ __device__ bool IntersectBVH(
 			}
 
 			if ( isWeapon ) {
-				if ( t <= ray.tMin || t >= weaponMax || ( bestWeapon && t >= bestT ) ) continue;
+				if ( t <= ray.tMin || t >= weaponMax || ( bestWeapon && t >= bestT ) ) {
+					continue;
+				}
 				bestWeapon = true;
 			} else if ( t <= worldMin || t >= bestT ) {
 				continue;
 			}
-			bestT = t;
-			bestU = u;
-			bestV = v;
+			bestT	= t;
+			bestU	= u;
+			bestV	= v;
 			bestTri = triIdx;
 		}
 		nodeIdx = node.escapeIndex;
@@ -228,15 +233,14 @@ __device__ bool IntersectBVH(
 ===============================================================================
 */
 __device__ bool PT_ShadowTransmit(
-	const float *dir,
-	const ptVertex_t *vertices,
-	const ptTriangle_t &tri,
-	float u,
-	float v,
-	const ptMaterial_t *materials,
+	const float			*dir,
+	const ptVertex_t	*vertices,
+	const ptTriangle_t	&tri,
+	float				 u,
+	float				 v,
+	const ptMaterial_t	*materials,
 	const cudaTexture_t *textures,
-	float *atten
-) {
+	float				*atten ) {
 	const ptMaterial_t &m = materials[tri.materialIndex];
 	if ( m.noShadows || m.isAmbientOnly || m.blendMode == PT_BLEND_ADD ) {
 		return true;
@@ -247,9 +251,9 @@ __device__ bool PT_ShadowTransmit(
 		const ptVertex_t &v0 = vertices[tri.vertexIndices[0]];
 		const ptVertex_t &v1 = vertices[tri.vertexIndices[1]];
 		const ptVertex_t &v2 = vertices[tri.vertexIndices[2]];
-		const float w = 1.0f - u - v;
-		float tu = w * v0.texcoord[0] + u * v1.texcoord[0] + v * v2.texcoord[0];
-		float tv = w * v0.texcoord[1] + u * v1.texcoord[1] + v * v2.texcoord[1];
+		const float		  w	 = 1.0f - u - v;
+		float			  tu = w * v0.texcoord[0] + u * v1.texcoord[0] + v * v2.texcoord[0];
+		float			  tv = w * v0.texcoord[1] + u * v1.texcoord[1] + v * v2.texcoord[1];
 		PT_ApplyTexTransform( m, tu, tv );
 		SampleTextureSrgb( textures, m.albedoTexture, tu, tv, tex );
 	}
@@ -264,41 +268,48 @@ __device__ bool PT_ShadowTransmit(
 #ifdef PT_PHYSICAL
 		if ( m.physicalMaterial ) {
 			// Straight next-event rays cannot represent bent solid-glass caustics.
-			if ( m.thinTransmission == 0 ) return false;
+			if ( m.thinTransmission == 0 ) {
+				return false;
+			}
 			const float *p0 = vertices[tri.vertexIndices[0]].position;
 			const float *p1 = vertices[tri.vertexIndices[1]].position;
 			const float *p2 = vertices[tri.vertexIndices[2]].position;
-			float e1[3], e2[3], n[3];
-			for ( int c = 0; c < 3; c++ ) { e1[c] = p1[c] - p0[c]; e2[c] = p2[c] - p0[c]; }
+			float		 e1[3], e2[3], n[3];
+			for ( int c = 0; c < 3; c++ ) {
+				e1[c] = p1[c] - p0[c];
+				e2[c] = p2[c] - p0[c];
+			}
 			cross3( e1, e2, n );
 			normalize3( n );
 			const float cosine = fabsf( dot3( n, dir ) );
-			float cosineT;
+			float		cosineT;
 			const float f = PT_DielectricFresnel( cosine, 1.0f, m.ior, cosineT );
 			// A diffuse sheet does not transmit a collimated next-event ray.
-			if ( m.thinTransmission == 2 ) return false;
+			if ( m.thinTransmission == 2 ) {
+				return false;
+			}
 			for ( int c = 0; c < 3; c++ ) {
 				float reflection, transmitted;
 				PT_ThinDielectric( f, PT_Beer( m.absorption[c], m.thickness / fmaxf( cosineT, 1e-5f ) ),
-					reflection, transmitted );
+								   reflection, transmitted );
 				atten[c] *= m.transmission * transmitted;
 			}
 			return true;
 		}
 #endif
-		const float *p0 = vertices[tri.vertexIndices[0]].position;
-		const float *p1 = vertices[tri.vertexIndices[1]].position;
-		const float *p2 = vertices[tri.vertexIndices[2]].position;
-		const float e1[3] = { p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] };
-		const float e2[3] = { p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2] };
-		float n[3];
+		const float *p0	   = vertices[tri.vertexIndices[0]].position;
+		const float *p1	   = vertices[tri.vertexIndices[1]].position;
+		const float *p2	   = vertices[tri.vertexIndices[2]].position;
+		const float	 e1[3] = { p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] };
+		const float	 e2[3] = { p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2] };
+		float		 n[3];
 		cross3( e1, e2, n );
 		normalize3( n );
 
-		const float cosT = fabsf( dot3( n, dir ) );
-		float r0 = ( m.ior - 1.0f ) / ( m.ior + 1.0f );
-		r0 = r0 * r0;
-		const float fresnel = r0 + ( 1.0f - r0 ) * powf( 1.0f - cosT, 5.0f );
+		const float cosT		 = fabsf( dot3( n, dir ) );
+		float		r0			 = ( m.ior - 1.0f ) / ( m.ior + 1.0f );
+		r0						 = r0 * r0;
+		const float fresnel		 = r0 + ( 1.0f - r0 ) * powf( 1.0f - cosT, 5.0f );
 		const float transmitFrac = ( 1.0f - fresnel ) * m.transmission;
 		for ( int c = 0; c < 3; c++ ) {
 			atten[c] *= transmitFrac * m.albedo[c] * tex[c];
@@ -327,15 +338,14 @@ translucent surface along it. Weapon triangles never cast shadows.
 ========================
 */
 __device__ bool TraceShadow(
-	const ptRay_t &ray,
-	const ptVertex_t *vertices,
-	const ptTriangle_t *triangles,
-	const ptBVHNode_t *nodes,
-	const int *triIndices,
-	const ptMaterial_t *materials,
+	const ptRay_t		&ray,
+	const ptVertex_t	*vertices,
+	const ptTriangle_t	*triangles,
+	const ptBVHNode_t	*nodes,
+	const int			*triIndices,
+	const ptMaterial_t	*materials,
 	const cudaTexture_t *textures,
-	float *atten
-) {
+	float				*atten ) {
 	atten[0] = atten[1] = atten[2] = 1.0f;
 
 	float invD[3];
@@ -388,40 +398,43 @@ Full PBR path tracing
 ========================
 */
 __global__ void PathTracingKernel(
-	const ptVertex_t *vertices,
-	const ptTriangle_t *triangles,
-	const ptBVHNode_t *bvhNodes,
-	const int *triIndices,
-	const ptMaterial_t *materials,
-	const cudaTexture_t *textures,
-	const ptLight_t *lights,
-	int numLights,
-	float *framebuffer,
+	const ptVertex_t	  *vertices,
+	const ptTriangle_t	  *triangles,
+	const ptBVHNode_t	  *bvhNodes,
+	const int			  *triIndices,
+	const ptMaterial_t	  *materials,
+	const cudaTexture_t	  *textures,
+	const ptLight_t		  *lights,
+	int					   numLights,
+	float				  *framebuffer,
 	const ptRenderParams_t params,
-	float *radianceBuffer = NULL,
-	ptCudaDenoiseGuide_t *guideBuffer = NULL,
-	float *diffuseBuffer = NULL,
-	float *specularBuffer = NULL,
-	float *volumeBuffer = NULL
-) {
+	float				  *radianceBuffer = NULL,
+	ptCudaDenoiseGuide_t  *guideBuffer	  = NULL,
+	float				  *diffuseBuffer  = NULL,
+	float				  *specularBuffer = NULL,
+	float				  *volumeBuffer	  = NULL ) {
 	PT_UNPACK_RENDER_PARAMS( params );
 	int x = blockIdx.x * blockDim.x + threadIdx.x;
 	int y = blockIdx.y * blockDim.y + threadIdx.y;
 
-	if ( x >= width || y >= height ) return;
+	if ( x >= width || y >= height ) {
+		return;
+	}
 
 	int pixelIndex = ( y * width + x ) * 4;
 
 	ptRng_t rng;
 	PT_RngInit( &rng, (unsigned int)( y * width + x ), params.sampleIndex );
 
-	float color[3] = { 0.0f, 0.0f, 0.0f };
-	float diffuseColor[3] = {}, specularColor[3] = {}, volumeColor[3] = {};
-	ptCudaDenoiseGuide_t guide = {};
+	float				 color[3]		 = { 0.0f, 0.0f, 0.0f };
+	float				 diffuseColor[3] = {}, specularColor[3] = {}, volumeColor[3] = {};
+	ptCudaDenoiseGuide_t guide			  = {};
+	bool				 volumeGuideValid = true;
+	int					 firstVolumeLayer = 0;
 
 	for ( int sample = 0; sample < samplesPerPixel; sample++ ) {
-		bool guideWritten = false;
-		ptCudaDenoiseGuide_t sampleGuide = {};
+		bool				 guideWritten = false;
+		ptCudaDenoiseGuide_t sampleGuide  = {};
 		// primary ray with jitter
 		float jitterX = PT_Rand( &rng ) - 0.5f;
 		float jitterY = PT_Rand( &rng ) - 0.5f;
@@ -442,33 +455,35 @@ __global__ void PathTracingKernel(
 		ray.direction[2] = cameraForward[2] + u * cameraRight[2] * tanHalfFovX + v * cameraUp[2] * tanHalfFovY;
 		normalize3( ray.direction );
 #ifdef PT_PHYSICAL
-		if ( PT_PhysicalActive( &params ) ) PT_PhysicalLens( params, &rng, ray.origin, ray.direction );
+		if ( PT_PhysicalActive( &params ) ) {
+			PT_PhysicalLens( params, &rng, ray.origin, ray.direction );
+		}
 #endif
 
-		ray.tMin = rayOffset;
-		ray.tMax = 1e10f;
+		ray.tMin	  = rayOffset;
+		ray.tMax	  = 1e10f;
 		ray.worldTMin = 0.0f;
-		ray.flags = PT_RAY_SEES_WEAPON;
+		ray.flags	  = PT_RAY_SEES_WEAPON;
 
 		float pathThroughput[3] = { 1.0f, 1.0f, 1.0f };
-		float pathRadiance[3] = { 0.0f, 0.0f, 0.0f };
+		float pathRadiance[3]	= { 0.0f, 0.0f, 0.0f };
 		float sampleDiffuse[3] = {}, sampleSpecular[3] = {}, volumeRadiance[3] = {};
 		float indirectBaseline[3] = {}, volumeBaseline[3] = {}, diffuseFraction[3] = {};
-		bool splitIndirect = false;
-		bool lastSampledLights = false;
+		bool  splitIndirect		= false;
+		bool  lastSampledLights = false;
 #ifdef PT_PHYSICAL
 		int mediumMaterials[16];
 		int mediumCount = 0;
 #endif
 
-		int depth = 0;
-		const int maxTransparentPasses = maxDepth * 8;  // generous budget for overlapping particles/decals
+		int		  depth				   = 0;
+		const int maxTransparentPasses = maxDepth * 8; // generous budget for overlapping particles/decals
 		for ( int iteration = 0; iteration < maxTransparentPasses && depth < maxDepth; iteration++ ) {
 			ptHitInfo_t hitInfo;
-			hitInfo.hit = false;
-			hitInfo.t = ray.tMax;
-			hitInfo.materialIndex = 0;
-			hitInfo.triangleIndex = 0;
+			hitInfo.hit				= false;
+			hitInfo.t				= ray.tMax;
+			hitInfo.materialIndex	= 0;
+			hitInfo.triangleIndex	= 0;
 			hitInfo.barycentrics[0] = 0.0f;
 			hitInfo.barycentrics[1] = 0.0f;
 			hitInfo.barycentrics[2] = 0.0f;
@@ -479,12 +494,14 @@ __global__ void PathTracingKernel(
 				const float segmentLength = foundHit ? hitInfo.t : ray.tMax;
 				if ( mediumCount > 0 ) {
 					const ptMaterial_t &medium = materials[mediumMaterials[mediumCount - 1]];
-					for ( int c = 0; c < 3; c++ ) pathThroughput[c] *= PT_Beer( medium.absorption[c],
-						segmentLength * params.physicalMetersPerUnit );
+					for ( int c = 0; c < 3; c++ ) {
+						pathThroughput[c] *= PT_Beer( medium.absorption[c],
+													  segmentLength * params.physicalMetersPerUnit );
+					}
 				} else if ( params.physicalFogDensity > 0.0f ) {
 					float scattering[3];
 					PT_PhysicalSingleScattering( params, ray, segmentLength, vertices, triangles, bvhNodes,
-						triIndices, materials, textures, lights, numLights, &rng, scattering );
+												 triIndices, materials, textures, lights, numLights, &rng, scattering );
 					const float transmit = PT_PhysicalFogTransmit( params, ray.origin, ray.direction, segmentLength );
 					for ( int c = 0; c < 3; c++ ) {
 						const float contribution = pathThroughput[c] * scattering[c];
@@ -499,18 +516,19 @@ __global__ void PathTracingKernel(
 				// sky dome - primary rays only (bounce misses return black for Doom 3 darkness)
 				if ( ( depth == 0
 #ifdef PT_PHYSICAL
-					|| PT_PhysicalActive( &params )
+					   || PT_PhysicalActive( &params )
 #endif
-					) && skyIntensity > 0.0f ) {
+						   )
+					 && skyIntensity > 0.0f ) {
 					float upDot = ray.direction[2];
 					float skyColor[3];
 					if ( upDot > 0.0f ) {
-						float t = fminf( 1.0f, upDot * 2.0f );
+						float t		= fminf( 1.0f, upDot * 2.0f );
 						skyColor[0] = skyColorHorizon[0] * ( 1.0f - t ) + skyColorZenith[0] * t;
 						skyColor[1] = skyColorHorizon[1] * ( 1.0f - t ) + skyColorZenith[1] * t;
 						skyColor[2] = skyColorHorizon[2] * ( 1.0f - t ) + skyColorZenith[2] * t;
 					} else {
-						float t = fminf( 1.0f, -upDot * 3.0f );
+						float t		= fminf( 1.0f, -upDot * 3.0f );
 						skyColor[0] = skyColorHorizon[0] * ( 1.0f - t ) + skyColorGround[0] * t;
 						skyColor[1] = skyColorHorizon[1] * ( 1.0f - t ) + skyColorGround[1] * t;
 						skyColor[2] = skyColorHorizon[2] * ( 1.0f - t ) + skyColorGround[2] * t;
@@ -525,18 +543,19 @@ __global__ void PathTracingKernel(
 			// pass-through continuations restart at the hit, keep the clearance where it was
 			ray.worldTMin = fmaxf( 0.0f, ray.worldTMin - hitInfo.t );
 
-			const ptMaterial_t &material = materials[hitInfo.materialIndex];
-			float materialIor = 0.0f;
+			const ptMaterial_t &material	= materials[hitInfo.materialIndex];
+			float				materialIor = 0.0f;
 #ifdef PT_PHYSICAL
 			if ( PT_PhysicalActive( &params ) ) {
 				materialIor = material.physicalMaterial == PT_PHYSICAL_AUTHORED
-					|| ( material.physicalMaterial == PT_PHYSICAL_CALIBRATED && material.transmission > 0.0f )
-					? material.ior : params.physicalIor;
+						|| ( material.physicalMaterial == PT_PHYSICAL_CALIBRATED && material.transmission > 0.0f )
+					? material.ior
+					: params.physicalIor;
 			}
 #endif
 
 			// rays leaving the view weapon skip the world geometry it pokes into
-			const bool hitWeapon = ( hitInfo.triFlags & PT_TRI_WEAPON ) != 0;
+			const bool	hitWeapon	   = ( hitInfo.triFlags & PT_TRI_WEAPON ) != 0;
 			const float shadeWorldTMin = hitWeapon ? PT_WEAPON_CLEARANCE : 0.0f;
 
 			// ---------------------------------------------------------------
@@ -593,9 +612,13 @@ __global__ void PathTracingKernel(
 				if ( tLen < 0.001f || bLen < 0.001f ) {
 					if ( fabsf( N[2] ) < 0.999f ) {
 						float invLen = 1.0f / sqrtf( N[0] * N[0] + N[1] * N[1] );
-						T[0] = -N[1] * invLen; T[1] = N[0] * invLen; T[2] = 0.0f;
+						T[0]		 = -N[1] * invLen;
+						T[1]		 = N[0] * invLen;
+						T[2]		 = 0.0f;
 					} else {
-						T[0] = 1.0f; T[1] = 0.0f; T[2] = 0.0f;
+						T[0] = 1.0f;
+						T[1] = 0.0f;
+						T[2] = 0.0f;
 					}
 					cross3( N, T, B );
 				}
@@ -615,15 +638,15 @@ __global__ void PathTracingKernel(
 			// ---------------------------------------------------------------
 			// Specular map -> PBR roughness / metallic / spec color
 			// ---------------------------------------------------------------
-			float metallic = material.metallic;
-			float roughness = material.roughness;
+			float metallic	   = material.metallic;
+			float roughness	   = material.roughness;
 			float specColor[3] = { 1.0f, 1.0f, 1.0f };
 
 			if ( material.specularTexture >= 0 && textures
 #ifdef PT_PHYSICAL
-				&& material.physicalMaterial != PT_PHYSICAL_AUTHORED
+				 && material.physicalMaterial != PT_PHYSICAL_AUTHORED
 #endif
-				) {
+			) {
 				float specularMap[4];
 				SampleTexture( textures, material.specularTexture, tu, tv, specularMap );
 
@@ -636,8 +659,8 @@ __global__ void PathTracingKernel(
 #ifdef PT_PHYSICAL
 				if ( !PT_PhysicalActive( &params ) )
 #endif
-				metallic = fmaxf( metallic, specLum * 0.3f );
-				metallic = fminf( 1.0f, fmaxf( 0.0f, metallic ) );
+					metallic = fmaxf( metallic, specLum * 0.3f );
+				metallic  = fminf( 1.0f, fmaxf( 0.0f, metallic ) );
 				roughness = fminf( 1.0f, fmaxf( 0.01f, roughness ) );
 			}
 
@@ -645,16 +668,18 @@ __global__ void PathTracingKernel(
 			// Vertex color
 			// ---------------------------------------------------------------
 			PT_ApplyVertexColor( material, vertices, triangles[hitInfo.triangleIndex],
-				hitInfo.barycentrics[0], hitInfo.barycentrics[1], hitInfo.barycentrics[2], albedo );
+								 hitInfo.barycentrics[0], hitInfo.barycentrics[1], hitInfo.barycentrics[2], albedo );
 			if ( material.additiveUsesAlpha == PT_ADDITIVE_LOCAL_MASK ) {
 				albedo[3] = PT_AdditiveMaskAlpha( material, textures, vertices, triangles[hitInfo.triangleIndex],
-					hitInfo.barycentrics[0], hitInfo.barycentrics[1], hitInfo.barycentrics[2],
-					hitInfo.texcoord[0], hitInfo.texcoord[1] );
+												  hitInfo.barycentrics[0], hitInfo.barycentrics[1], hitInfo.barycentrics[2],
+												  hitInfo.texcoord[0], hitInfo.texcoord[1] );
 			}
 #ifdef PT_PHYSICAL
 			if ( PT_PhysicalActive( &params ) ) {
-				for ( int c = 0; c < 3; c++ ) albedo[c] = clamp( albedo[c], 0.0f, 1.0f );
-				metallic = clamp( material.metallic, 0.0f, 1.0f );
+				for ( int c = 0; c < 3; c++ ) {
+					albedo[c] = clamp( albedo[c], 0.0f, 1.0f );
+				}
+				metallic  = clamp( material.metallic, 0.0f, 1.0f );
 				roughness = clamp( roughness * params.physicalRoughnessScale, 0.04f, 1.0f );
 			}
 #endif
@@ -666,39 +691,40 @@ __global__ void PathTracingKernel(
 				ray.origin[0] = hitInfo.position[0] + ray.direction[0] * rayOffset;
 				ray.origin[1] = hitInfo.position[1] + ray.direction[1] * rayOffset;
 				ray.origin[2] = hitInfo.position[2] + ray.direction[2] * rayOffset;
-				ray.tMin = rayOffset;
-				continue;  // transparent skip — does NOT increment depth
+				ray.tMin	  = rayOffset;
+				continue; // transparent skip — does NOT increment depth
 			}
 
 			// Invisible local masks must not replace the receiver's denoising guides.
 			if ( ( material.blendMode == PT_BLEND_ALPHA && albedo[3] < 0.05f )
-				|| ( material.blendMode == PT_BLEND_ADD
-					&& material.additiveUsesAlpha == PT_ADDITIVE_LOCAL_MASK && albedo[3] <= 0.0f ) ) {
+				 || ( material.blendMode == PT_BLEND_ADD
+					  && material.additiveUsesAlpha == PT_ADDITIVE_LOCAL_MASK && albedo[3] <= 0.0f ) ) {
 				ray.origin[0] = hitInfo.position[0] + ray.direction[0] * rayOffset;
 				ray.origin[1] = hitInfo.position[1] + ray.direction[1] * rayOffset;
 				ray.origin[2] = hitInfo.position[2] + ray.direction[2] * rayOffset;
-				ray.tMin = rayOffset;
-				continue;  // transparent skip — does NOT increment depth
+				ray.tMin	  = rayOffset;
+				continue; // transparent skip — does NOT increment depth
 			}
 
 			// Primary emission stays sharp; surface and volume lighting are filtered separately.
 			if ( guideBuffer && !guideWritten ) {
-				guideWritten = true;
+				guideWritten		 = true;
 				sampleGuide.coverage = material.blendMode != PT_BLEND_OPAQUE || material.transmission > 0.0f
-					? PT_DENOISE_TRANSPARENT : PT_DENOISE_OVERLAY;
+					? PT_DENOISE_TRANSPARENT
+					: PT_DENOISE_OVERLAY;
 				float cameraDelta[3];
 				for ( int c = 0; c < 3; c++ ) {
-					sampleGuide.normal[c] = hitInfo.normal[c];
+					sampleGuide.normal[c]		 = hitInfo.normal[c];
 					sampleGuide.shadingNormal[c] = surfaceNormal[c];
-					sampleGuide.position[c] = hitInfo.position[c];
-					cameraDelta[c] = hitInfo.position[c] - cameraPos[c];
+					sampleGuide.position[c]		 = hitInfo.position[c];
+					cameraDelta[c]				 = hitInfo.position[c] - cameraPos[c];
 				}
 				sampleGuide.volumeDepth = dot3( cameraDelta, cameraForward );
 				if ( material.blendMode == PT_BLEND_OPAQUE && material.transmission == 0.0f
-					&& !material.isAmbientOnly && ( !material.noShadows || material.alphaTest > 0.0f ) ) {
+					 && !material.isAmbientOnly && ( !material.noShadows || material.alphaTest > 0.0f ) ) {
 					for ( int c = 0; c < 3; c++ ) {
-						sampleGuide.albedo[c] = fmaxf( 0.04f, albedo[c] * ( 1.0f - metallic ) );
-						const float f0 = 0.04f * ( 1.0f - metallic ) + albedo[c] * metallic;
+						sampleGuide.albedo[c]		  = fmaxf( 0.04f, albedo[c] * ( 1.0f - metallic ) );
+						const float f0				  = 0.04f * ( 1.0f - metallic ) + albedo[c] * metallic;
 						sampleGuide.specularAlbedo[c] = fmaxf( 0.01f, f0 * specularBoost * specColor[c] );
 #ifdef PT_PHYSICAL
 						if ( PT_PhysicalActive( &params ) ) {
@@ -706,12 +732,32 @@ __global__ void PathTracingKernel(
 						}
 #endif
 					}
-					sampleGuide.depth = sampleGuide.volumeDepth;
-					sampleGuide.roughness = fminf( 1.0f, fmaxf( 0.04f, roughness ) );
-					sampleGuide.materialIndex = hitInfo.materialIndex;
-					sampleGuide.historyValid = ( hitInfo.triFlags & ( PT_TRI_NO_HISTORY | PT_TRI_WEAPON ) ) == 0;
+					sampleGuide.depth				  = sampleGuide.volumeDepth;
+					sampleGuide.roughness			  = fminf( 1.0f, fmaxf( 0.04f, roughness ) );
+					sampleGuide.materialIndex		  = hitInfo.materialIndex;
+					const ptTriangle_t &guideTriangle = triangles[hitInfo.triangleIndex];
+					sampleGuide.surfaceId			  = guideTriangle.surfaceId;
+					sampleGuide.motionValid			  = params.denoiseMotion && ( hitInfo.triFlags & PT_TRI_HAS_MOTION ) != 0;
+					sampleGuide.historyValid		  = !( hitInfo.triFlags & PT_TRI_WEAPON )
+						&& ( !( hitInfo.triFlags & PT_TRI_NO_HISTORY ) || sampleGuide.motionValid );
+					if ( sampleGuide.motionValid ) {
+						for ( int c = 0; c < 3; c++ ) {
+							for ( int v = 0; v < 3; v++ ) {
+								const ptVertex_t &vertex = vertices[guideTriangle.vertexIndices[v]];
+								sampleGuide.previousPosition[c] += hitInfo.barycentrics[v] * vertex.previousPosition[c];
+								sampleGuide.previousNormal[c] += hitInfo.barycentrics[v] * vertex.previousNormal[c];
+							}
+						}
+						if ( dot3( sampleGuide.previousNormal, sampleGuide.previousNormal ) > 1e-6f ) {
+							normalize3( sampleGuide.previousNormal );
+						} else {
+							sampleGuide.historyValid = 0;
+						}
+					}
 #ifdef PT_PHYSICAL
-					if ( params.physicalApertureRadius > 0.0f ) sampleGuide.historyValid = 0;
+					if ( params.physicalApertureRadius > 0.0f ) {
+						sampleGuide.historyValid = 0;
+					}
 #endif
 					sampleGuide.coverage = sampleGuide.historyValid ? PT_DENOISE_STATIC : PT_DENOISE_DYNAMIC;
 				}
@@ -722,29 +768,33 @@ __global__ void PathTracingKernel(
 			// ---------------------------------------------------------------
 			if ( PT_IsLitDecal( material ) ) {
 				float alpha = albedo[3];
-				float lum = albedo[0] * 0.2126f + albedo[1] * 0.7152f + albedo[2] * 0.0722f;
-				if ( lum < 0.02f ) alpha = 0.0f;
+				float lum	= albedo[0] * 0.2126f + albedo[1] * 0.7152f + albedo[2] * 0.0722f;
+				if ( lum < 0.02f ) {
+					alpha = 0.0f;
+				}
 
 				if ( alpha < 0.05f ) {
 					ray.origin[0] = hitInfo.position[0] + ray.direction[0] * rayOffset;
 					ray.origin[1] = hitInfo.position[1] + ray.direction[1] * rayOffset;
 					ray.origin[2] = hitInfo.position[2] + ray.direction[2] * rayOffset;
-					ray.tMin = rayOffset;
+					ray.tMin	  = rayOffset;
 					continue;
 				}
 
 				// light the decal overlay
-				int picks[PT_MAX_LIGHT_PICKS];
-				float pickWeights[PT_MAX_LIGHT_PICKS];
+				int		  picks[PT_MAX_LIGHT_PICKS];
+				float	  pickWeights[PT_MAX_LIGHT_PICKS];
 				const int numPicks = PT_SelectLights( lights, numLights, hitInfo.position, surfaceNormal,
-					min( numLights, maxLightSamples ), emissionBoost, &rng, picks, pickWeights, &params );
+													  min( numLights, maxLightSamples ), emissionBoost, &rng, picks, pickWeights, &params );
 				for ( int i = 0; i < numPicks; i++ ) {
 					float directLight[3], wi[3];
 					SampleDirectLight( lights[picks[i]], hitInfo.position, surfaceNormal, shadeWorldTMin, emissionBoost,
-						vertices, triangles, bvhNodes, triIndices, materials, textures, &rng, directLight, wi, &params );
+									   vertices, triangles, bvhNodes, triIndices, materials, textures, &rng, directLight, wi, &params );
 					float w = alpha * pickWeights[i];
 #ifdef PT_PHYSICAL
-					if ( PT_PhysicalActive( &params ) ) w /= PT_PI;
+					if ( PT_PhysicalActive( &params ) ) {
+						w /= PT_PI;
+					}
 #endif
 					pathRadiance[0] += pathThroughput[0] * directLight[0] * albedo[0] * w;
 					pathRadiance[1] += pathThroughput[1] * directLight[1] * albedo[1] * w;
@@ -753,9 +803,11 @@ __global__ void PathTracingKernel(
 
 				float emission[3];
 				PT_SampleEmission( material, textures, vertices, triangles[hitInfo.triangleIndex],
-					hitInfo.barycentrics[0], hitInfo.barycentrics[1], hitInfo.barycentrics[2],
-					hitInfo.texcoord[0], hitInfo.texcoord[1], emission );
-				for ( int c = 0; c < 3; c++ ) pathRadiance[c] += pathThroughput[c] * emission[c] * emissionBoost * alpha;
+								   hitInfo.barycentrics[0], hitInfo.barycentrics[1], hitInfo.barycentrics[2],
+								   hitInfo.texcoord[0], hitInfo.texcoord[1], emission );
+				for ( int c = 0; c < 3; c++ ) {
+					pathRadiance[c] += pathThroughput[c] * emission[c] * emissionBoost * alpha;
+				}
 
 				pathThroughput[0] *= ( 1.0f - alpha );
 				pathThroughput[1] *= ( 1.0f - alpha );
@@ -764,27 +816,33 @@ __global__ void PathTracingKernel(
 				ray.origin[0] = hitInfo.position[0] + ray.direction[0] * rayOffset;
 				ray.origin[1] = hitInfo.position[1] + ray.direction[1] * rayOffset;
 				ray.origin[2] = hitInfo.position[2] + ray.direction[2] * rayOffset;
-				ray.tMin = rayOffset;
-				continue;  // decal overlay — does NOT increment depth
+				ray.tMin	  = rayOffset;
+				continue; // decal overlay — does NOT increment depth
 			}
 
 			// ---------------------------------------------------------------
 			// Ambient-only materials (self-illuminated, HUD, etc)
 			// ---------------------------------------------------------------
 			if ( material.isAmbientOnly ) {
-				float alpha = albedo[3];
+				float alpha		   = albedo[3];
 				float overlayScale = 1.0f;
 #ifdef PT_PHYSICAL
-				if ( PT_PhysicalActive( &params ) && material.emissiveOverlay ) overlayScale = emissionBoost;
+				if ( PT_PhysicalActive( &params ) && material.emissiveOverlay ) {
+					overlayScale = emissionBoost;
+				}
 #endif
 
 				if ( material.blendMode == 2 ) {
 					// additive
 					const float weight = PT_AdditiveOpacity( material, alpha ) * overlayScale;
-					for ( int c = 0; c < 3; c++ ) pathRadiance[c] += pathThroughput[c] * albedo[c] * weight;
+					for ( int c = 0; c < 3; c++ ) {
+						pathRadiance[c] += pathThroughput[c] * albedo[c] * weight;
+					}
 				} else if ( PT_IsModulation( material.blendMode ) ) {
 					// modulate
-					for ( int c = 0; c < 3; c++ ) pathThroughput[c] *= PT_ModulationFactor( albedo[c], material.blendMode );
+					for ( int c = 0; c < 3; c++ ) {
+						pathThroughput[c] *= PT_ModulationFactor( albedo[c], material.blendMode );
+					}
 				} else {
 					// default alpha-over
 					pathRadiance[0] += pathThroughput[0] * albedo[0] * alpha * overlayScale;
@@ -798,8 +856,8 @@ __global__ void PathTracingKernel(
 				ray.origin[0] = hitInfo.position[0] + ray.direction[0] * rayOffset;
 				ray.origin[1] = hitInfo.position[1] + ray.direction[1] * rayOffset;
 				ray.origin[2] = hitInfo.position[2] + ray.direction[2] * rayOffset;
-				ray.tMin = rayOffset;
-				continue;  // ambient-only overlay — does NOT increment depth
+				ray.tMin	  = rayOffset;
+				continue; // ambient-only overlay — does NOT increment depth
 			}
 
 			// ---------------------------------------------------------------
@@ -807,20 +865,24 @@ __global__ void PathTracingKernel(
 			// ---------------------------------------------------------------
 			if ( material.blendMode == 2 ) {
 				const float weight = PT_AdditiveOpacity( material, albedo[3] );
-				for ( int c = 0; c < 3; c++ ) pathRadiance[c] += pathThroughput[c] * albedo[c] * weight;
+				for ( int c = 0; c < 3; c++ ) {
+					pathRadiance[c] += pathThroughput[c] * albedo[c] * weight;
+				}
 				ray.origin[0] = hitInfo.position[0] + ray.direction[0] * rayOffset;
 				ray.origin[1] = hitInfo.position[1] + ray.direction[1] * rayOffset;
 				ray.origin[2] = hitInfo.position[2] + ray.direction[2] * rayOffset;
-				ray.tMin = rayOffset;
-				continue;  // additive overlay — does NOT increment depth
+				ray.tMin	  = rayOffset;
+				continue; // additive overlay — does NOT increment depth
 			} else if ( PT_IsModulation( material.blendMode ) ) {
 				// modulate
-				for ( int c = 0; c < 3; c++ ) pathThroughput[c] *= PT_ModulationFactor( albedo[c], material.blendMode );
+				for ( int c = 0; c < 3; c++ ) {
+					pathThroughput[c] *= PT_ModulationFactor( albedo[c], material.blendMode );
+				}
 				ray.origin[0] = hitInfo.position[0] + ray.direction[0] * rayOffset;
 				ray.origin[1] = hitInfo.position[1] + ray.direction[1] * rayOffset;
 				ray.origin[2] = hitInfo.position[2] + ray.direction[2] * rayOffset;
-				ray.tMin = rayOffset;
-				continue;  // modulate overlay — does NOT increment depth
+				ray.tMin	  = rayOffset;
+				continue; // modulate overlay — does NOT increment depth
 			}
 
 			// ---------------------------------------------------------------
@@ -828,17 +890,19 @@ __global__ void PathTracingKernel(
 			// ---------------------------------------------------------------
 #ifdef PT_PHYSICAL
 			if ( PT_PhysicalActive( &params ) && material.physicalMaterial && material.transmission > 0.0f
-				&& ( depth == 0 || !( hitInfo.triFlags & PT_TRI_AREA_LIGHT ) || !lastSampledLights ) ) {
+				 && ( depth == 0 || !( hitInfo.triFlags & PT_TRI_AREA_LIGHT ) || !lastSampledLights ) ) {
 				float emission[3];
 				PT_SampleEmission( material, textures, vertices, triangles[hitInfo.triangleIndex],
-					hitInfo.barycentrics[0], hitInfo.barycentrics[1], hitInfo.barycentrics[2],
-					hitInfo.texcoord[0], hitInfo.texcoord[1], emission );
-				for ( int c = 0; c < 3; c++ ) pathRadiance[c] += pathThroughput[c] * emission[c] * emissionBoost;
+								   hitInfo.barycentrics[0], hitInfo.barycentrics[1], hitInfo.barycentrics[2],
+								   hitInfo.texcoord[0], hitInfo.texcoord[1], emission );
+				for ( int c = 0; c < 3; c++ ) {
+					pathRadiance[c] += pathThroughput[c] * emission[c] * emissionBoost;
+				}
 			}
 			if ( PT_PhysicalActive( &params ) && material.physicalMaterial && material.transmission > 0.0f
-				&& PT_Rand( &rng ) < material.transmission ) {
+				 && PT_Rand( &rng ) < material.transmission ) {
 				const ptTriangle_t &tri = triangles[hitInfo.triangleIndex];
-				float e1[3], e2[3], normal[3];
+				float				e1[3], e2[3], normal[3];
 				for ( int c = 0; c < 3; c++ ) {
 					e1[c] = vertices[tri.vertexIndices[1]].position[c] - vertices[tri.vertexIndices[0]].position[c];
 					e2[c] = vertices[tri.vertexIndices[2]].position[c] - vertices[tri.vertexIndices[0]].position[c];
@@ -846,32 +910,38 @@ __global__ void PathTracingKernel(
 				cross3( e1, e2, normal );
 				normalize3( normal );
 				const bool entering = dot3( ray.direction, normal ) < 0.0f;
-				if ( !entering ) for ( int c = 0; c < 3; c++ ) normal[c] = -normal[c];
-				const bool solid = material.thinTransmission == 0;
-				const float etaI = mediumCount > 0 ? materials[mediumMaterials[mediumCount - 1]].ior
-					: ( solid && !entering ? material.ior : 1.0f );
-				const float etaT = solid && !entering
-					? ( mediumCount > 1 ? materials[mediumMaterials[mediumCount - 2]].ior : 1.0f ) : material.ior;
+				if ( !entering ) {
+					for ( int c = 0; c < 3; c++ ) {
+						normal[c] = -normal[c];
+					}
+				}
+				const bool	solid  = material.thinTransmission == 0;
+				const float etaI   = mediumCount > 0 ? materials[mediumMaterials[mediumCount - 1]].ior
+													 : ( solid && !entering ? material.ior : 1.0f );
+				const float etaT   = solid && !entering
+					  ? ( mediumCount > 1 ? materials[mediumMaterials[mediumCount - 2]].ior : 1.0f )
+					  : material.ior;
 				const float cosine = fmaxf( 0.0f, -dot3( ray.direction, normal ) );
-				float cosineT;
-				float fresnel = PT_DielectricFresnel( cosine, etaI, etaT, cosineT );
-				float sheetReflection[3], sheetTransmission[3];
+				float		cosineT;
+				float		fresnel = PT_DielectricFresnel( cosine, etaI, etaT, cosineT );
+				float		sheetReflection[3], sheetTransmission[3];
 				if ( !solid ) {
 					float probability = 0.0f;
 					for ( int c = 0; c < 3; c++ ) {
-						PT_ThinDielectric( fresnel, PT_Beer( material.absorption[c],
-							material.thickness / fmaxf( cosineT, 1e-5f ) ), sheetReflection[c], sheetTransmission[c] );
+						PT_ThinDielectric( fresnel, PT_Beer( material.absorption[c], material.thickness / fmaxf( cosineT, 1e-5f ) ), sheetReflection[c], sheetTransmission[c] );
 						probability += sheetReflection[c] / 3.0f;
 					}
 					fresnel = probability;
 				}
 				const bool reflected = PT_Rand( &rng ) < fresnel;
-				float next[3];
-				bool sampledTransmissionLights = false;
+				float	   next[3];
+				bool	   sampledTransmissionLights = false;
 				if ( reflected ) {
 					for ( int c = 0; c < 3; c++ ) {
 						next[c] = ray.direction[c] + 2.0f * cosine * normal[c];
-						if ( !solid ) pathThroughput[c] *= sheetReflection[c] / fmaxf( fresnel, 1e-8f );
+						if ( !solid ) {
+							pathThroughput[c] *= sheetReflection[c] / fmaxf( fresnel, 1e-8f );
+						}
 					}
 				} else if ( solid ) {
 					const float eta = etaI / etaT;
@@ -881,44 +951,57 @@ __global__ void PathTracingKernel(
 					}
 					if ( entering ) {
 						// Every interface consumes a bounce; maxDepth is bounded to 16.
-						if ( mediumCount >= 16 ) break;
+						if ( mediumCount >= 16 ) {
+							break;
+						}
 						mediumMaterials[mediumCount++] = hitInfo.materialIndex;
 					} else if ( mediumCount > 0 ) {
 						mediumCount--;
 					} else {
-						for ( int c = 0; c < 3; c++ ) pathThroughput[c] *= PT_Beer( material.absorption[c],
-							hitInfo.t * params.physicalMetersPerUnit );
+						for ( int c = 0; c < 3; c++ ) {
+							pathThroughput[c] *= PT_Beer( material.absorption[c],
+														  hitInfo.t * params.physicalMetersPerUnit );
+						}
 					}
 				} else {
-					for ( int c = 0; c < 3; c++ ) pathThroughput[c] *= sheetTransmission[c] / fmaxf( 1.0f - fresnel, 1e-8f );
+					for ( int c = 0; c < 3; c++ ) {
+						pathThroughput[c] *= sheetTransmission[c] / fmaxf( 1.0f - fresnel, 1e-8f );
+					}
 					if ( material.thinTransmission == 2 ) {
 						float opposite[3], pdf;
-						for ( int c = 0; c < 3; c++ ) { opposite[c] = -normal[c]; pathThroughput[c] *= albedo[c]; }
-						int picks[PT_MAX_LIGHT_PICKS];
-						float weights[PT_MAX_LIGHT_PICKS];
-						const int count = PT_SelectLights( lights, numLights, hitInfo.position, opposite,
-							min( numLights, maxLightSamples ), emissionBoost, &rng, picks, weights, &params );
+						for ( int c = 0; c < 3; c++ ) {
+							opposite[c] = -normal[c];
+							pathThroughput[c] *= albedo[c];
+						}
+						int		  picks[PT_MAX_LIGHT_PICKS];
+						float	  weights[PT_MAX_LIGHT_PICKS];
+						const int count			  = PT_SelectLights( lights, numLights, hitInfo.position, opposite,
+																	 min( numLights, maxLightSamples ), emissionBoost, &rng, picks, weights, &params );
 						sampledTransmissionLights = count > 0;
 						for ( int i = 0; i < count; i++ ) {
 							float direct[3], wi[3];
 							SampleDirectLight( lights[picks[i]], hitInfo.position, opposite, shadeWorldTMin, emissionBoost,
-								vertices, triangles, bvhNodes, triIndices, materials, textures, &rng, direct, wi, &params );
-							for ( int c = 0; c < 3; c++ ) pathRadiance[c] += pathThroughput[c] * direct[c] * weights[i] / PT_PI;
+											   vertices, triangles, bvhNodes, triIndices, materials, textures, &rng, direct, wi, &params );
+							for ( int c = 0; c < 3; c++ ) {
+								pathRadiance[c] += pathThroughput[c] * direct[c] * weights[i] / PT_PI;
+							}
 						}
 						SampleHemisphere( opposite, &rng, next, pdf );
 					} else {
-						for ( int c = 0; c < 3; c++ ) next[c] = ray.direction[c];
+						for ( int c = 0; c < 3; c++ ) {
+							next[c] = ray.direction[c];
+						}
 					}
 				}
 				normalize3( next );
 				for ( int c = 0; c < 3; c++ ) {
-					ray.origin[c] = hitInfo.position[c] + next[c] * rayOffset;
+					ray.origin[c]	 = hitInfo.position[c] + next[c] * rayOffset;
 					ray.direction[c] = next[c];
 				}
-				ray.tMin = rayOffset;
-				ray.tMax = 1e10f;
-				ray.worldTMin = shadeWorldTMin;
-				ray.flags = 0;
+				ray.tMin		  = rayOffset;
+				ray.tMax		  = 1e10f;
+				ray.worldTMin	  = shadeWorldTMin;
+				ray.flags		  = 0;
 				lastSampledLights = sampledTransmissionLights;
 				depth++;
 				continue;
@@ -928,24 +1011,24 @@ __global__ void PathTracingKernel(
 #ifdef PT_PHYSICAL
 				if ( !PT_PhysicalActive( &params ) || !material.physicalMaterial ) {
 #endif
-				float negDir[3] = { -ray.direction[0], -ray.direction[1], -ray.direction[2] };
-				float cosTheta = fabsf( dot3( surfaceNormal, negDir ) );
-				float r0 = ( material.ior - 1.0f ) / ( material.ior + 1.0f );
-				r0 = r0 * r0;
-				float fresnel = r0 + ( 1.0f - r0 ) * powf( 1.0f - cosTheta, 5.0f );
-				float reflectProb = fresnel + ( 1.0f - fresnel ) * ( 1.0f - material.transmission );
+					float negDir[3]	  = { -ray.direction[0], -ray.direction[1], -ray.direction[2] };
+					float cosTheta	  = fabsf( dot3( surfaceNormal, negDir ) );
+					float r0		  = ( material.ior - 1.0f ) / ( material.ior + 1.0f );
+					r0				  = r0 * r0;
+					float fresnel	  = r0 + ( 1.0f - r0 ) * powf( 1.0f - cosTheta, 5.0f );
+					float reflectProb = fresnel + ( 1.0f - fresnel ) * ( 1.0f - material.transmission );
 
-				if ( PT_Rand( &rng ) > reflectProb ) {
-					// transmit through
-					pathThroughput[0] *= albedo[0];
-					pathThroughput[1] *= albedo[1];
-					pathThroughput[2] *= albedo[2];
-					ray.origin[0] = hitInfo.position[0] - surfaceNormal[0] * rayOffset;
-					ray.origin[1] = hitInfo.position[1] - surfaceNormal[1] * rayOffset;
-					ray.origin[2] = hitInfo.position[2] - surfaceNormal[2] * rayOffset;
-					ray.tMin = rayOffset;
-					continue;  // glass transmission — does NOT increment depth
-				}
+					if ( PT_Rand( &rng ) > reflectProb ) {
+						// transmit through
+						pathThroughput[0] *= albedo[0];
+						pathThroughput[1] *= albedo[1];
+						pathThroughput[2] *= albedo[2];
+						ray.origin[0] = hitInfo.position[0] - surfaceNormal[0] * rayOffset;
+						ray.origin[1] = hitInfo.position[1] - surfaceNormal[1] * rayOffset;
+						ray.origin[2] = hitInfo.position[2] - surfaceNormal[2] * rayOffset;
+						ray.tMin	  = rayOffset;
+						continue; // glass transmission — does NOT increment depth
+					}
 #ifdef PT_PHYSICAL
 				}
 #endif
@@ -957,14 +1040,16 @@ __global__ void PathTracingKernel(
 			// skip emitters the previous bounce's light sampling already covered
 			if ( ( depth == 0 || !( hitInfo.triFlags & PT_TRI_AREA_LIGHT ) || !lastSampledLights )
 #ifdef PT_PHYSICAL
-				&& !( PT_PhysicalActive( &params ) && material.physicalMaterial && material.transmission > 0.0f )
+				 && !( PT_PhysicalActive( &params ) && material.physicalMaterial && material.transmission > 0.0f )
 #endif
-				) {
+			) {
 				float emission[3];
 				PT_SampleEmission( material, textures, vertices, triangles[hitInfo.triangleIndex],
-					hitInfo.barycentrics[0], hitInfo.barycentrics[1], hitInfo.barycentrics[2],
-					hitInfo.texcoord[0], hitInfo.texcoord[1], emission );
-				for ( int c = 0; c < 3; c++ ) pathRadiance[c] += pathThroughput[c] * emission[c] * emissionBoost;
+								   hitInfo.barycentrics[0], hitInfo.barycentrics[1], hitInfo.barycentrics[2],
+								   hitInfo.texcoord[0], hitInfo.texcoord[1], emission );
+				for ( int c = 0; c < 3; c++ ) {
+					pathRadiance[c] += pathThroughput[c] * emission[c] * emissionBoost;
+				}
 			}
 
 			// ---------------------------------------------------------------
@@ -972,16 +1057,16 @@ __global__ void PathTracingKernel(
 			// ---------------------------------------------------------------
 			bool sampledLights = false;
 			{
-				int picks[PT_MAX_LIGHT_PICKS];
-				float pickWeights[PT_MAX_LIGHT_PICKS];
+				int		  picks[PT_MAX_LIGHT_PICKS];
+				float	  pickWeights[PT_MAX_LIGHT_PICKS];
 				const int numPicks = PT_SelectLights( lights, numLights, hitInfo.position, surfaceNormal,
-					min( numLights, maxLightSamples ), emissionBoost, &rng, picks, pickWeights, &params );
-				sampledLights = numPicks > 0;
+													  min( numLights, maxLightSamples ), emissionBoost, &rng, picks, pickWeights, &params );
+				sampledLights	   = numPicks > 0;
 
 				for ( int i = 0; i < numPicks; i++ ) {
 					float directLight[3], wi[3];
 					SampleDirectLight( lights[picks[i]], hitInfo.position, surfaceNormal, shadeWorldTMin, emissionBoost,
-						vertices, triangles, bvhNodes, triIndices, materials, textures, &rng, directLight, wi, &params );
+									   vertices, triangles, bvhNodes, triIndices, materials, textures, &rng, directLight, wi, &params );
 					if ( directLight[0] + directLight[1] + directLight[2] <= 0.0f ) {
 						continue;
 					}
@@ -991,7 +1076,7 @@ __global__ void PathTracingKernel(
 						float wo[3] = { -ray.direction[0], -ray.direction[1], -ray.direction[2] };
 						float directBrdf[3], diffuseBrdf[3];
 						EvaluatePBRMaterial( albedo, surfaceNormal, wo, wi, metallic, roughness, specularBoost, specColor,
-							directBrdf, diffuseBrdf, &params, materialIor );
+											 directBrdf, diffuseBrdf, &params, materialIor );
 
 						float alphaScale = ( material.blendMode == PT_BLEND_ALPHA ) ? albedo[3] : 1.0f;
 						pathRadiance[0] += pathThroughput[0] * directLight[0] * directBrdf[0] * alphaScale * lightWeight;
@@ -1019,7 +1104,7 @@ __global__ void PathTracingKernel(
 			// about the lights the segment passes through.
 			// ---------------------------------------------------------------
 			if ( depth < 2 && volumetricDensity > 0.0f && numLights > 0 ) {
-				const int numSamples = min( numLights, maxLightSamples );
+				const int	numSamples	= min( numLights, maxLightSamples );
 				const float lightWeight = (float)numLights / (float)numSamples;
 				for ( int i = 0; i < numSamples; i++ ) {
 					const int lightIndex = min( (int)( PT_Rand( &rng ) * numLights ), numLights - 1 );
@@ -1028,13 +1113,15 @@ __global__ void PathTracingKernel(
 					}
 					float volumetric[3];
 					SampleVolumetricScattering( lights[lightIndex], ray.origin, ray.direction, hitInfo.t,
-						vertices, triangles, bvhNodes, triIndices, materials, textures, &rng, volumetric,
-						volumetricDensity, volumetricSteps, volumetricAnisotropy, volFalloff, volMaxDist );
+												vertices, triangles, bvhNodes, triIndices, materials, textures, &rng, volumetric,
+												volumetricDensity, volumetricSteps, volumetricAnisotropy, volFalloff, volMaxDist );
 
 					pathRadiance[0] += pathThroughput[0] * volumetric[0] * lightWeight;
 					pathRadiance[1] += pathThroughput[1] * volumetric[1] * lightWeight;
 					pathRadiance[2] += pathThroughput[2] * volumetric[2] * lightWeight;
-					for ( int c = 0; c < 3; c++ ) volumeRadiance[c] += pathThroughput[c] * volumetric[c] * lightWeight;
+					for ( int c = 0; c < 3; c++ ) {
+						volumeRadiance[c] += pathThroughput[c] * volumetric[c] * lightWeight;
+					}
 				}
 			}
 
@@ -1052,23 +1139,31 @@ __global__ void PathTracingKernel(
 				if ( indirectPdf > 1e-6f ) {
 					float indirectLight[3];
 					SampleIndirectLight( hitInfo.position, surfaceNormal, indirectDir, shadeWorldTMin, emissionBoost, sampledLights,
-						vertices, triangles, bvhNodes, triIndices, materials, textures,
-						lights, numLights, &rng, indirectLight );
+										 vertices, triangles, bvhNodes, triIndices, materials, textures,
+										 lights, numLights, &rng, indirectLight );
 
-					if ( !isfinite( indirectLight[0] ) ) indirectLight[0] = 0.0f;
-					if ( !isfinite( indirectLight[1] ) ) indirectLight[1] = 0.0f;
-					if ( !isfinite( indirectLight[2] ) ) indirectLight[2] = 0.0f;
+					if ( !isfinite( indirectLight[0] ) ) {
+						indirectLight[0] = 0.0f;
+					}
+					if ( !isfinite( indirectLight[1] ) ) {
+						indirectLight[1] = 0.0f;
+					}
+					if ( !isfinite( indirectLight[2] ) ) {
+						indirectLight[2] = 0.0f;
+					}
 
 					if ( material.blendMode == 0 || material.blendMode == 1 ) {
 						float indirectBrdf[3], diffuseBrdf[3];
-						float wo[3] = { -ray.direction[0], -ray.direction[1], -ray.direction[2] };
+						float wo[3]			 = { -ray.direction[0], -ray.direction[1], -ray.direction[2] };
 						float NdotL_indirect = fmaxf( 0.0f, dot3( surfaceNormal, indirectDir ) );
 
 						EvaluatePBRMaterial( albedo, surfaceNormal, wo, indirectDir, metallic, roughness, specularBoost,
-							specColor, indirectBrdf, diffuseBrdf, &params );
+											 specColor, indirectBrdf, diffuseBrdf, &params );
 
 						float indirectScale = NdotL_indirect / ( indirectProb * indirectPdf );
-						if ( indirectScale > 10.0f ) indirectScale = 10.0f;
+						if ( indirectScale > 10.0f ) {
+							indirectScale = 10.0f;
+						}
 						float alphaScale = ( material.blendMode == 1 ) ? albedo[3] : 1.0f;
 						pathRadiance[0] += pathThroughput[0] * indirectLight[0] * indirectBrdf[0] * indirectScale * alphaScale;
 						pathRadiance[1] += pathThroughput[1] * indirectLight[1] * indirectBrdf[1] * indirectScale * alphaScale;
@@ -1086,7 +1181,9 @@ __global__ void PathTracingKernel(
 						EvaluateMaterial( albedo, surfaceNormal, wo, indirectDir, indirectBrdf );
 
 						float indirectScale = ( 1.0f / indirectProb ) / indirectPdf;
-						if ( indirectScale > 10.0f ) indirectScale = 10.0f;
+						if ( indirectScale > 10.0f ) {
+							indirectScale = 10.0f;
+						}
 						pathRadiance[0] += pathThroughput[0] * indirectLight[0] * indirectBrdf[0] * indirectScale;
 						pathRadiance[1] += pathThroughput[1] * indirectLight[1] * indirectBrdf[1] * indirectScale;
 						pathRadiance[2] += pathThroughput[2] * indirectLight[2] * indirectBrdf[2] * indirectScale;
@@ -1101,7 +1198,9 @@ __global__ void PathTracingKernel(
 				const float maxThroughput = fmaxf( pathThroughput[0], fmaxf( pathThroughput[1], pathThroughput[2] ) );
 				if ( maxThroughput < throughputClamp ) {
 					const float survival = maxThroughput / throughputClamp;
-					if ( PT_Rand( &rng ) >= survival ) break;
+					if ( PT_Rand( &rng ) >= survival ) {
+						break;
+					}
 					pathThroughput[0] /= survival;
 					pathThroughput[1] /= survival;
 					pathThroughput[2] /= survival;
@@ -1117,8 +1216,8 @@ __global__ void PathTracingKernel(
 				ray.origin[0] = hitInfo.position[0] + ray.direction[0] * rayOffset;
 				ray.origin[1] = hitInfo.position[1] + ray.direction[1] * rayOffset;
 				ray.origin[2] = hitInfo.position[2] + ray.direction[2] * rayOffset;
-				ray.tMin = rayOffset;
-				continue;  // alpha blend pass-through — does NOT increment depth
+				ray.tMin	  = rayOffset;
+				continue; // alpha blend pass-through — does NOT increment depth
 			}
 
 			// only real opaque/PBR bounces consume depth budget
@@ -1129,7 +1228,7 @@ __global__ void PathTracingKernel(
 			// ---------------------------------------------------------------
 			if ( rrEnabled && depth >= rrMinBounces ) {
 				float maxThroughput = fmaxf( pathThroughput[0], fmaxf( pathThroughput[1], pathThroughput[2] ) );
-				float survivalProb = fminf( 0.95f, fmaxf( rrSurvivalMin, maxThroughput ) );
+				float survivalProb	= fminf( 0.95f, fmaxf( rrSurvivalMin, maxThroughput ) );
 				if ( PT_Rand( &rng ) > survivalProb ) {
 					break;
 				}
@@ -1144,7 +1243,9 @@ __global__ void PathTracingKernel(
 				const float maxThroughput = fmaxf( pathThroughput[0], fmaxf( pathThroughput[1], pathThroughput[2] ) );
 				if ( maxThroughput < earlyTermThreshold ) {
 					const float survival = maxThroughput / earlyTermThreshold;
-					if ( PT_Rand( &rng ) >= survival ) break;
+					if ( PT_Rand( &rng ) >= survival ) {
+						break;
+					}
 					pathThroughput[0] /= survival;
 					pathThroughput[1] /= survival;
 					pathThroughput[2] /= survival;
@@ -1162,12 +1263,16 @@ __global__ void PathTracingKernel(
 				PT_SamplePhysicalBsdf( surfaceNormal, wo, albedo, metallic, roughness, materialIor, &rng, nextDir, pdf );
 			} else
 #endif
-			SampleHemisphere( surfaceNormal, &rng, nextDir, pdf );
+				SampleHemisphere( surfaceNormal, &rng, nextDir, pdf );
 
 #ifdef PT_PHYSICAL
-			if ( PT_PhysicalActive( &params ) ? pdf <= 0.0f : pdf < 1e-6f ) break;
+			if ( PT_PhysicalActive( &params ) ? pdf <= 0.0f : pdf < 1e-6f ) {
+				break;
+			}
 #else
-			if ( pdf < 1e-6f ) break;
+			if ( pdf < 1e-6f ) {
+				break;
+			}
 #endif
 
 			// update throughput with PBR BRDF
@@ -1176,7 +1281,7 @@ __global__ void PathTracingKernel(
 
 			if ( material.blendMode == 0 || material.blendMode == 1 ) {
 				EvaluatePBRMaterial( albedo, surfaceNormal, wo, nextDir, metallic, roughness, specularBoost, specColor,
-					brdf, diffuseBrdf, &params, materialIor );
+									 brdf, diffuseBrdf, &params, materialIor );
 			} else {
 				EvaluateMaterial( albedo, surfaceNormal, wo, nextDir, brdf );
 			}
@@ -1184,9 +1289,9 @@ __global__ void PathTracingKernel(
 			if ( sampleGuide.depth > 0.0f && depth == 1 ) {
 				splitIndirect = true;
 				for ( int c = 0; c < 3; c++ ) {
-					diffuseFraction[c] = brdf[c] > 0.0f ? fminf( 1.0f, diffuseBrdf[c] / brdf[c] ) : 0.0f;
+					diffuseFraction[c]	= brdf[c] > 0.0f ? fminf( 1.0f, diffuseBrdf[c] / brdf[c] ) : 0.0f;
 					indirectBaseline[c] = pathRadiance[c];
-					volumeBaseline[c] = volumeRadiance[c];
+					volumeBaseline[c]	= volumeRadiance[c];
 				}
 			}
 			pathThroughput[0] *= brdf[0] * NdotL_bounce / pdf;
@@ -1201,26 +1306,25 @@ __global__ void PathTracingKernel(
 			lastSampledLights = sampledLights;
 
 			// next ray from surface
-			ray.origin[0] = hitInfo.position[0] + surfaceNormal[0] * rayOffset;
-			ray.origin[1] = hitInfo.position[1] + surfaceNormal[1] * rayOffset;
-			ray.origin[2] = hitInfo.position[2] + surfaceNormal[2] * rayOffset;
+			ray.origin[0]	 = hitInfo.position[0] + surfaceNormal[0] * rayOffset;
+			ray.origin[1]	 = hitInfo.position[1] + surfaceNormal[1] * rayOffset;
+			ray.origin[2]	 = hitInfo.position[2] + surfaceNormal[2] * rayOffset;
 			ray.direction[0] = nextDir[0];
 			ray.direction[1] = nextDir[1];
 			ray.direction[2] = nextDir[2];
-			ray.tMin = rayOffset;
-			ray.tMax = 1e10f;
-			ray.worldTMin = shadeWorldTMin;
-			ray.flags = 0;
+			ray.tMin		 = rayOffset;
+			ray.tMax		 = 1e10f;
+			ray.worldTMin	 = shadeWorldTMin;
+			ray.flags		 = 0;
 
-		}  // end bounce loop
+		} // end bounce loop
 
 		color[0] += pathRadiance[0];
 		color[1] += pathRadiance[1];
 		color[2] += pathRadiance[2];
 		for ( int c = 0; c < 3; c++ ) {
 			if ( splitIndirect ) {
-				const float bounced = fmaxf( 0.0f, ( pathRadiance[c] - indirectBaseline[c] )
-					- ( volumeRadiance[c] - volumeBaseline[c] ) );
+				const float bounced = fmaxf( 0.0f, ( pathRadiance[c] - indirectBaseline[c] ) - ( volumeRadiance[c] - volumeBaseline[c] ) );
 				sampleDiffuse[c] += bounced * diffuseFraction[c];
 				sampleSpecular[c] += bounced * ( 1.0f - diffuseFraction[c] );
 			}
@@ -1230,19 +1334,38 @@ __global__ void PathTracingKernel(
 		}
 		if ( guideBuffer ) {
 			if ( sample == 0 ) {
-				guide = sampleGuide;
+				guide			 = sampleGuide;
+				firstVolumeLayer = sampleGuide.coverage == PT_DENOISE_TRANSPARENT ? 1
+																				  : ( sampleGuide.coverage == PT_DENOISE_OVERLAY ? 2 : 0 );
 			} else {
+				const int sampleVolumeLayer = sampleGuide.coverage == PT_DENOISE_TRANSPARENT ? 1
+																							 : ( sampleGuide.coverage == PT_DENOISE_OVERLAY ? 2 : 0 );
+				volumeGuideValid &= firstVolumeLayer == sampleVolumeLayer
+					&& ( ( guide.volumeDepth > 0.0f ) == ( sampleGuide.volumeDepth > 0.0f ) );
+				if ( guide.volumeDepth > 0.0f && sampleGuide.volumeDepth > 0.0f ) {
+					float planeA = 0.0f, planeB = 0.0f;
+					for ( int c = 0; c < 3; c++ ) {
+						const float delta = sampleGuide.position[c] - guide.position[c];
+						planeA += delta * guide.normal[c];
+						planeB += delta * sampleGuide.normal[c];
+					}
+					const float tolerance = fmaxf( 0.01f, fminf( guide.volumeDepth, sampleGuide.volumeDepth ) * 0.002f );
+					volumeGuideValid &= isfinite( planeA ) && isfinite( planeB )
+						&& fabsf( planeA ) <= tolerance && fabsf( planeB ) <= tolerance
+						&& dot3( guide.normal, sampleGuide.normal ) > 0.9f;
+				}
 				guide.volumeDepth += ( sampleGuide.volumeDepth - guide.volumeDepth ) / ( sample + 1.0f );
 				if ( guide.depth > 0.0f ) {
 					if ( sampleGuide.depth <= 0.0f
-						|| dot3( sampleGuide.normal, guide.normal ) < 0.9f
-						|| fabsf( sampleGuide.depth - guide.depth ) > fmaxf( 0.01f, guide.depth * 0.02f ) ) {
-						guide.depth = 0.0f;
+						 || dot3( sampleGuide.normal, guide.normal ) < 0.9f
+						 || fabsf( sampleGuide.depth - guide.depth ) > fmaxf( 0.01f, guide.depth * 0.02f ) ) {
+						guide.depth		   = 0.0f;
 						guide.historyValid = 0;
-						guide.coverage = PT_DENOISE_MIXED;
+						guide.coverage	   = PT_DENOISE_MIXED;
 					} else {
-						if ( sampleGuide.materialIndex != guide.materialIndex || guide.coverage == PT_DENOISE_MIXED ) {
-							guide.coverage = PT_DENOISE_MIXED;
+						if ( sampleGuide.materialIndex != guide.materialIndex || sampleGuide.surfaceId != guide.surfaceId
+							 || sampleGuide.motionValid != guide.motionValid || guide.coverage == PT_DENOISE_MIXED ) {
+							guide.coverage	   = PT_DENOISE_MIXED;
 							guide.historyValid = 0;
 						}
 						for ( int c = 0; c < 3; c++ ) {
@@ -1253,11 +1376,13 @@ __global__ void PathTracingKernel(
 						guide.roughness += sampleGuide.roughness;
 						guide.historyValid &= sampleGuide.historyValid;
 					}
-				} else if ( sampleGuide.depth > 0.0f || sampleGuide.coverage != guide.coverage ) guide.coverage = PT_DENOISE_MIXED;
+				} else if ( sampleGuide.depth > 0.0f || sampleGuide.coverage != guide.coverage ) {
+					guide.coverage = PT_DENOISE_MIXED;
+				}
 			}
 		}
 
-	}  // end sample loop
+	} // end sample loop
 
 	// average over samples
 	color[0] /= (float)samplesPerPixel;
@@ -1277,26 +1402,46 @@ __global__ void PathTracingKernel(
 		color[0] = color[1] = color[2] = 0.0f;
 	}
 	if ( radianceBuffer ) {
-		for ( int c = 0; c < 3; c++ ) radianceBuffer[pixelIndex + c] = color[c];
+		for ( int c = 0; c < 3; c++ ) {
+			radianceBuffer[pixelIndex + c] = color[c];
+		}
 		radianceBuffer[pixelIndex + 3] = 1.0f;
 	}
 	for ( int c = 0; c < 3; c++ ) {
-		const float scale = isfinite( unclampedColor[c] ) && unclampedColor[c] > 0.0f
-			? color[c] / ( unclampedColor[c] * samplesPerPixel ) : 0.0f;
-		const float diffuse = fminf( color[c], fmaxf( 0.0f, diffuseColor[c] * scale ) );
+		const float scale	 = isfinite( unclampedColor[c] ) && unclampedColor[c] > 0.0f
+			   ? color[c] / ( unclampedColor[c] * samplesPerPixel )
+			   : 0.0f;
+		const float diffuse	 = fminf( color[c], fmaxf( 0.0f, diffuseColor[c] * scale ) );
 		const float specular = fminf( fmaxf( 0.0f, color[c] - diffuse ), fmaxf( 0.0f, specularColor[c] * scale ) );
-		const float volume = fminf( fmaxf( 0.0f, color[c] - diffuse - specular ), fmaxf( 0.0f, volumeColor[c] * scale ) );
-		if ( diffuseBuffer ) diffuseBuffer[pixelIndex + c] = diffuse;
-		if ( specularBuffer ) specularBuffer[pixelIndex + c] = specular;
-		if ( volumeBuffer ) volumeBuffer[pixelIndex + c] = volume;
+		const float volume	 = fminf( fmaxf( 0.0f, color[c] - diffuse - specular ), fmaxf( 0.0f, volumeColor[c] * scale ) );
+		if ( diffuseBuffer ) {
+			diffuseBuffer[pixelIndex + c] = diffuse;
+		}
+		if ( specularBuffer ) {
+			specularBuffer[pixelIndex + c] = specular;
+		}
+		if ( volumeBuffer ) {
+			volumeBuffer[pixelIndex + c] = volume;
+		}
 	}
-	if ( diffuseBuffer ) diffuseBuffer[pixelIndex + 3] = 1.0f;
-	if ( specularBuffer ) specularBuffer[pixelIndex + 3] = 1.0f;
-	if ( volumeBuffer ) volumeBuffer[pixelIndex + 3] = 1.0f;
+	if ( diffuseBuffer ) {
+		diffuseBuffer[pixelIndex + 3] = 1.0f;
+	}
+	if ( specularBuffer ) {
+		specularBuffer[pixelIndex + 3] = 1.0f;
+	}
+	if ( volumeBuffer ) {
+		volumeBuffer[pixelIndex + 3] = 1.0f;
+	}
 	if ( guideBuffer ) {
 		if ( params.captureTargetFrames <= 0 ) {
-			guide.volumeDepth = 0.0f;
-			if ( guide.coverage == PT_DENOISE_MIXED ) guide.depth = 0.0f;
+			// Keep only a coherent first layer; mixed surface radiance still uses the raw mean.
+			if ( !volumeGuideValid || !isfinite( guide.volumeDepth ) ) {
+				guide.volumeDepth = 0.0f;
+			}
+			if ( guide.coverage == PT_DENOISE_MIXED ) {
+				guide.depth = 0.0f;
+			}
 		}
 		if ( guide.depth > 0.0f ) {
 			for ( int c = 0; c < 3; c++ ) {
@@ -1304,9 +1449,16 @@ __global__ void PathTracingKernel(
 				guide.specularAlbedo[c] /= samplesPerPixel;
 			}
 			guide.roughness /= samplesPerPixel;
-			if ( guide.coverage != PT_DENOISE_MIXED ) guide.coverage = guide.historyValid ? PT_DENOISE_STATIC : PT_DENOISE_DYNAMIC;
-			if ( dot3( guide.shadingNormal, guide.shadingNormal ) > 1e-6f ) normalize3( guide.shadingNormal );
-			else for ( int c = 0; c < 3; c++ ) guide.shadingNormal[c] = guide.normal[c];
+			if ( guide.coverage != PT_DENOISE_MIXED ) {
+				guide.coverage = guide.historyValid ? PT_DENOISE_STATIC : PT_DENOISE_DYNAMIC;
+			}
+			if ( dot3( guide.shadingNormal, guide.shadingNormal ) > 1e-6f ) {
+				normalize3( guide.shadingNormal );
+			} else {
+				for ( int c = 0; c < 3; c++ ) {
+					guide.shadingNormal[c] = guide.normal[c];
+				}
+			}
 		}
 		guideBuffer[y * width + x] = guide;
 	}
@@ -1328,18 +1480,19 @@ Converts HDR accumulated buffer to LDR output
 ========================
 */
 __global__ void ToneMappingKernel(
-	const float *hdrBuffer,
+	const float	  *hdrBuffer,
 	unsigned char *ldrBuffer,
-	int width,
-	int height,
-	float exposure,
-	float gamma,
-	int toneMapMode
-) {
+	int			   width,
+	int			   height,
+	float		   exposure,
+	float		   gamma,
+	int			   toneMapMode ) {
 	int x = blockIdx.x * blockDim.x + threadIdx.x;
 	int y = blockIdx.y * blockDim.y + threadIdx.y;
 
-	if ( x >= width || y >= height ) return;
+	if ( x >= width || y >= height ) {
+		return;
+	}
 
 	int pixelIndex = ( y * width + x ) * 4;
 
@@ -1355,23 +1508,23 @@ __global__ void ToneMappingKernel(
 	// tone mapping
 	if ( toneMapMode == 1 ) {
 		// ACES approximation
-		float a = 2.51f;
+		float a	 = 2.51f;
 		float bp = 0.03f;
-		float c = 2.43f;
-		float d = 0.59f;
-		float e = 0.14f;
-		r = ( r * ( a * r + bp ) ) / ( r * ( c * r + d ) + e );
-		g = ( g * ( a * g + bp ) ) / ( g * ( c * g + d ) + e );
-		b = ( b * ( a * b + bp ) ) / ( b * ( c * b + d ) + e );
+		float c	 = 2.43f;
+		float d	 = 0.59f;
+		float e	 = 0.14f;
+		r		 = ( r * ( a * r + bp ) ) / ( r * ( c * r + d ) + e );
+		g		 = ( g * ( a * g + bp ) ) / ( g * ( c * g + d ) + e );
+		b		 = ( b * ( a * b + bp ) ) / ( b * ( c * b + d ) + e );
 	} else if ( toneMapMode == 2 ) {
 		// uncharted 2
 		float A = 0.15f, B = 0.50f, C = 0.10f, D = 0.20f, E = 0.02f, F = 0.30f;
-		float W = 11.2f;
-		float mapW = ( ( W * ( A * W + C * B ) + D * E ) / ( W * ( A * W + B ) + D * F ) ) - E / F;
+		float W			 = 11.2f;
+		float mapW		 = ( ( W * ( A * W + C * B ) + D * E ) / ( W * ( A * W + B ) + D * F ) ) - E / F;
 		float whiteScale = 1.0f / mapW;
-		r = ( ( ( r * ( A * r + C * B ) + D * E ) / ( r * ( A * r + B ) + D * F ) ) - E / F ) * whiteScale;
-		g = ( ( ( g * ( A * g + C * B ) + D * E ) / ( g * ( A * g + B ) + D * F ) ) - E / F ) * whiteScale;
-		b = ( ( ( b * ( A * b + C * B ) + D * E ) / ( b * ( A * b + B ) + D * F ) ) - E / F ) * whiteScale;
+		r				 = ( ( ( r * ( A * r + C * B ) + D * E ) / ( r * ( A * r + B ) + D * F ) ) - E / F ) * whiteScale;
+		g				 = ( ( ( g * ( A * g + C * B ) + D * E ) / ( g * ( A * g + B ) + D * F ) ) - E / F ) * whiteScale;
+		b				 = ( ( ( b * ( A * b + C * B ) + D * E ) / ( b * ( A * b + B ) + D * F ) ) - E / F ) * whiteScale;
 	} else {
 		// reinhard (default, mode 0)
 		r = r / ( 1.0f + r );
@@ -1381,9 +1534,9 @@ __global__ void ToneMappingKernel(
 
 	// gamma correction
 	float invGamma = 1.0f / gamma;
-	r = powf( fmaxf( r, 0.0f ), invGamma );
-	g = powf( fmaxf( g, 0.0f ), invGamma );
-	b = powf( fmaxf( b, 0.0f ), invGamma );
+	r			   = powf( fmaxf( r, 0.0f ), invGamma );
+	g			   = powf( fmaxf( g, 0.0f ), invGamma );
+	b			   = powf( fmaxf( b, 0.0f ), invGamma );
 
 	// convert to 8-bit LDR
 	ldrBuffer[pixelIndex + 0] = (unsigned char)( clamp( r, 0.0f, 1.0f ) * 255.0f );

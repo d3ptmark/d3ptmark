@@ -18,14 +18,13 @@
 ===============================================================================
 */
 PT_INLINE bool IntersectTriangleUV(
-	const float *orig,
-	const float *dir,
-	__global const ptVertex_t *vertices,
+	const float					*orig,
+	const float					*dir,
+	__global const ptVertex_t	*vertices,
 	__global const ptTriangle_t *tri,
-	float *t,
-	float *u,
-	float *v
-) {
+	float						*t,
+	float						*u,
+	float						*v ) {
 	__global const float *p0 = vertices[tri->vertexIndices[0]].position;
 	__global const float *p1 = vertices[tri->vertexIndices[1]].position;
 	__global const float *p2 = vertices[tri->vertexIndices[2]].position;
@@ -36,17 +35,23 @@ PT_INLINE bool IntersectTriangleUV(
 	float h[3];
 	cross3( dir, e2, h );
 	const float a = dot3( e1, h );
-	if ( fabs( a ) < 1e-8f ) return false;
+	if ( fabs( a ) < 1e-8f ) {
+		return false;
+	}
 
-	const float f = 1.0f / a;
+	const float f	 = 1.0f / a;
 	const float s[3] = { orig[0] - p0[0], orig[1] - p0[1], orig[2] - p0[2] };
-	*u = f * dot3( s, h );
-	if ( *u < 0.0f || *u > 1.0f ) return false;
+	*u				 = f * dot3( s, h );
+	if ( *u < 0.0f || *u > 1.0f ) {
+		return false;
+	}
 
 	float q[3];
 	cross3( s, e1, q );
 	*v = f * dot3( dir, q );
-	if ( *v < 0.0f || *u + *v > 1.0f ) return false;
+	if ( *v < 0.0f || *u + *v > 1.0f ) {
+		return false;
+	}
 
 	*t = f * dot3( e2, q );
 	return true;
@@ -60,27 +65,26 @@ PT_INLINE bool IntersectTriangleUV(
 ===============================================================================
 */
 PT_INLINE void PT_FillHitAttributes(
-	const ptRay_t *ray,
-	__global const ptVertex_t *vertices,
+	const ptRay_t				*ray,
+	__global const ptVertex_t	*vertices,
 	__global const ptTriangle_t *triangles,
-	int triIdx,
-	float t,
-	float u,
-	float v,
-	ptHitInfo_t *hitInfo
-) {
+	int							 triIdx,
+	float						 t,
+	float						 u,
+	float						 v,
+	ptHitInfo_t					*hitInfo ) {
 	__global const ptTriangle_t *tri = &triangles[triIdx];
-	__global const ptVertex_t *v0 = &vertices[tri->vertexIndices[0]];
-	__global const ptVertex_t *v1 = &vertices[tri->vertexIndices[1]];
-	__global const ptVertex_t *v2 = &vertices[tri->vertexIndices[2]];
-	const float w = 1.0f - u - v;
+	__global const ptVertex_t	*v0	 = &vertices[tri->vertexIndices[0]];
+	__global const ptVertex_t	*v1	 = &vertices[tri->vertexIndices[1]];
+	__global const ptVertex_t	*v2	 = &vertices[tri->vertexIndices[2]];
+	const float					 w	 = 1.0f - u - v;
 
 	hitInfo->hit = true;
-	hitInfo->t = t;
+	hitInfo->t	 = t;
 	for ( int i = 0; i < 3; i++ ) {
 		hitInfo->position[i] = ray->origin[i] + t * ray->direction[i];
-		hitInfo->normal[i] = w * v0->normal[i] + u * v1->normal[i] + v * v2->normal[i];
-		hitInfo->tangent[i] = w * v0->tangent[i] + u * v1->tangent[i] + v * v2->tangent[i];
+		hitInfo->normal[i]	 = w * v0->normal[i] + u * v1->normal[i] + v * v2->normal[i];
+		hitInfo->tangent[i]	 = w * v0->tangent[i] + u * v1->tangent[i] + v * v2->tangent[i];
 		hitInfo->binormal[i] = w * v0->binormal[i] + u * v1->binormal[i] + v * v2->binormal[i];
 	}
 	normalize3( hitInfo->normal );
@@ -96,7 +100,7 @@ PT_INLINE void PT_FillHitAttributes(
 
 	hitInfo->materialIndex = tri->materialIndex;
 	hitInfo->triangleIndex = triIdx;
-	hitInfo->triFlags = tri->flags;
+	hitInfo->triFlags	   = tri->flags;
 }
 
 /*
@@ -128,8 +132,8 @@ PT_INLINE bool PT_RayBox( const float *orig, const float *invD, __global const f
 	for ( int i = 0; i < 3; i++ ) {
 		const float t0 = ( b[i] - orig[i] ) * invD[i];
 		const float t1 = ( b[i + 3] - orig[i] ) * invD[i];
-		tmin = fmax( tmin, fmin( t0, t1 ) );
-		tmax = fmin( tmax, fmax( t0, t1 ) );
+		tmin		   = fmax( tmin, fmin( t0, t1 ) );
+		tmax		   = fmin( tmax, fmax( t0, t1 ) );
 	}
 	return tmin <= tmax;
 }
@@ -148,25 +152,24 @@ ignored, which lets rays leaving the weapon escape the geometry it clips.
 ========================
 */
 PT_INLINE bool IntersectBVH(
-	const ptRay_t *ray,
-	__global const ptVertex_t *vertices,
+	const ptRay_t				*ray,
+	__global const ptVertex_t	*vertices,
 	__global const ptTriangle_t *triangles,
-	__global const ptBVHNode_t *nodes,
-	__global const int *triIndices,
+	__global const ptBVHNode_t	*nodes,
+	__global const int			*triIndices,
 	__global const ptMaterial_t *materials,
-	ptHitInfo_t *hitInfo
-) {
+	ptHitInfo_t					*hitInfo ) {
 	float invD[3];
 	PT_InvDir( ray->direction, invD );
 
-	const bool seesWeapon = ( ray->flags & PT_RAY_SEES_WEAPON ) != 0;
-	const float worldMin = fmax( ray->tMin, ray->worldTMin );
-	const float weaponMax = fmin( ray->tMax, PT_WEAPON_REACH );
+	const bool	seesWeapon = ( ray->flags & PT_RAY_SEES_WEAPON ) != 0;
+	const float worldMin   = fmax( ray->tMin, ray->worldTMin );
+	const float weaponMax  = fmin( ray->tMax, PT_WEAPON_REACH );
 
 	float bestT = ray->tMax;
 	float bestU = 0.0f, bestV = 0.0f;
-	int bestTri = -1;
-	bool bestWeapon = false;
+	int	  bestTri	 = -1;
+	bool  bestWeapon = false;
 
 	for ( int nodeIdx = 0; nodeIdx >= 0; ) {
 		__global const ptBVHNode_t *node = &nodes[nodeIdx];
@@ -183,9 +186,9 @@ PT_INLINE bool IntersectBVH(
 		}
 
 		for ( int i = node->firstPrimitive; i < node->firstPrimitive + node->primitiveCount; i++ ) {
-			const int triIdx = triIndices[i];
-			__global const ptTriangle_t *tri = &triangles[triIdx];
-			const bool isWeapon = ( tri->flags & PT_TRI_WEAPON ) != 0;
+			const int					 triIdx	  = triIndices[i];
+			__global const ptTriangle_t *tri	  = &triangles[triIdx];
+			const bool					 isWeapon = ( tri->flags & PT_TRI_WEAPON ) != 0;
 			if ( isWeapon ? !seesWeapon : bestWeapon ) {
 				continue;
 			}
@@ -196,14 +199,16 @@ PT_INLINE bool IntersectBVH(
 			}
 
 			if ( isWeapon ) {
-				if ( t <= ray->tMin || t >= weaponMax || ( bestWeapon && t >= bestT ) ) continue;
+				if ( t <= ray->tMin || t >= weaponMax || ( bestWeapon && t >= bestT ) ) {
+					continue;
+				}
 				bestWeapon = true;
 			} else if ( t <= worldMin || t >= bestT ) {
 				continue;
 			}
-			bestT = t;
-			bestU = u;
-			bestV = v;
+			bestT	= t;
+			bestU	= u;
+			bestV	= v;
 			bestTri = triIdx;
 		}
 		nodeIdx = node->escapeIndex;
@@ -227,15 +232,14 @@ PT_INLINE bool IntersectBVH(
 ===============================================================================
 */
 PT_INLINE bool PT_ShadowTransmit(
-	const float *dir,
-	__global const ptVertex_t *vertices,
+	const float					*dir,
+	__global const ptVertex_t	*vertices,
 	__global const ptTriangle_t *tri,
-	float u,
-	float v,
+	float						 u,
+	float						 v,
 	__global const ptMaterial_t *materials,
-	const ptClTextures_t *textures,
-	float *atten
-) {
+	const ptClTextures_t		*textures,
+	float						*atten ) {
 	__global const ptMaterial_t *m = &materials[tri->materialIndex];
 	if ( m->noShadows || m->isAmbientOnly || m->blendMode == PT_BLEND_ADD ) {
 		return true;
@@ -246,9 +250,9 @@ PT_INLINE bool PT_ShadowTransmit(
 		__global const ptVertex_t *v0 = &vertices[tri->vertexIndices[0]];
 		__global const ptVertex_t *v1 = &vertices[tri->vertexIndices[1]];
 		__global const ptVertex_t *v2 = &vertices[tri->vertexIndices[2]];
-		const float w = 1.0f - u - v;
-		float tu = w * v0->texcoord[0] + u * v1->texcoord[0] + v * v2->texcoord[0];
-		float tv = w * v0->texcoord[1] + u * v1->texcoord[1] + v * v2->texcoord[1];
+		const float				   w  = 1.0f - u - v;
+		float					   tu = w * v0->texcoord[0] + u * v1->texcoord[0] + v * v2->texcoord[0];
+		float					   tv = w * v0->texcoord[1] + u * v1->texcoord[1] + v * v2->texcoord[1];
 		PT_ApplyTexTransform( m, &tu, &tv );
 		SampleTextureSrgb( textures, m->albedoTexture, tu, tv, tex );
 	}
@@ -263,41 +267,48 @@ PT_INLINE bool PT_ShadowTransmit(
 #ifdef PT_PHYSICAL
 		if ( m->physicalMaterial ) {
 			// Straight next-event rays cannot represent bent solid-glass caustics.
-			if ( m->thinTransmission == 0 ) return false;
+			if ( m->thinTransmission == 0 ) {
+				return false;
+			}
 			__global const float *p0 = vertices[tri->vertexIndices[0]].position;
 			__global const float *p1 = vertices[tri->vertexIndices[1]].position;
 			__global const float *p2 = vertices[tri->vertexIndices[2]].position;
-			float e1[3], e2[3], n[3];
-			for ( int c = 0; c < 3; c++ ) { e1[c] = p1[c] - p0[c]; e2[c] = p2[c] - p0[c]; }
+			float				  e1[3], e2[3], n[3];
+			for ( int c = 0; c < 3; c++ ) {
+				e1[c] = p1[c] - p0[c];
+				e2[c] = p2[c] - p0[c];
+			}
 			cross3( e1, e2, n );
 			normalize3( n );
 			const float cosine = fabs( dot3( n, dir ) );
-			float cosineT;
+			float		cosineT;
 			const float f = PT_DielectricFresnel( cosine, 1.0f, m->ior, &cosineT );
 			// A diffuse sheet does not transmit a collimated next-event ray.
-			if ( m->thinTransmission == 2 ) return false;
+			if ( m->thinTransmission == 2 ) {
+				return false;
+			}
 			for ( int c = 0; c < 3; c++ ) {
 				float reflection, transmitted;
 				PT_ThinDielectric( f, PT_Beer( m->absorption[c], m->thickness / fmax( cosineT, 1e-5f ) ),
-					&reflection, &transmitted );
+								   &reflection, &transmitted );
 				atten[c] *= m->transmission * transmitted;
 			}
 			return true;
 		}
 #endif
-		__global const float *p0 = vertices[tri->vertexIndices[0]].position;
-		__global const float *p1 = vertices[tri->vertexIndices[1]].position;
-		__global const float *p2 = vertices[tri->vertexIndices[2]].position;
-		const float e1[3] = { p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] };
-		const float e2[3] = { p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2] };
-		float n[3];
+		__global const float *p0	= vertices[tri->vertexIndices[0]].position;
+		__global const float *p1	= vertices[tri->vertexIndices[1]].position;
+		__global const float *p2	= vertices[tri->vertexIndices[2]].position;
+		const float			  e1[3] = { p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] };
+		const float			  e2[3] = { p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2] };
+		float				  n[3];
 		cross3( e1, e2, n );
 		normalize3( n );
 
-		const float cosT = fabs( dot3( n, dir ) );
-		float r0 = ( m->ior - 1.0f ) / ( m->ior + 1.0f );
-		r0 = r0 * r0;
-		const float fresnel = r0 + ( 1.0f - r0 ) * pow( 1.0f - cosT, 5.0f );
+		const float cosT		 = fabs( dot3( n, dir ) );
+		float		r0			 = ( m->ior - 1.0f ) / ( m->ior + 1.0f );
+		r0						 = r0 * r0;
+		const float fresnel		 = r0 + ( 1.0f - r0 ) * pow( 1.0f - cosT, 5.0f );
 		const float transmitFrac = ( 1.0f - fresnel ) * m->transmission;
 		for ( int c = 0; c < 3; c++ ) {
 			atten[c] *= transmitFrac * m->albedo[c] * tex[c];
@@ -326,15 +337,14 @@ translucent surface along it. Weapon triangles never cast shadows.
 ========================
 */
 PT_INLINE bool TraceShadow(
-	const ptRay_t *ray,
-	__global const ptVertex_t *vertices,
+	const ptRay_t				*ray,
+	__global const ptVertex_t	*vertices,
 	__global const ptTriangle_t *triangles,
-	__global const ptBVHNode_t *nodes,
-	__global const int *triIndices,
+	__global const ptBVHNode_t	*nodes,
+	__global const int			*triIndices,
 	__global const ptMaterial_t *materials,
-	const ptClTextures_t *textures,
-	float *atten
-) {
+	const ptClTextures_t		*textures,
+	float						*atten ) {
 	atten[0] = atten[1] = atten[2] = 1.0f;
 
 	float invD[3];

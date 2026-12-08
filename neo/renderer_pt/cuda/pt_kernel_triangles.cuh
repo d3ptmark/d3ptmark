@@ -17,20 +17,19 @@ __device__ __forceinline__ bool IntersectAABB_Simple(
 	float origX, float origY, float origZ,
 	float invDirX, float invDirY, float invDirZ,
 	const float *bounds,
-	float maxT
-) {
-	float t1 = ( bounds[0] - origX ) * invDirX;
-	float t2 = ( bounds[3] - origX ) * invDirX;
+	float		 maxT ) {
+	float t1   = ( bounds[0] - origX ) * invDirX;
+	float t2   = ( bounds[3] - origX ) * invDirX;
 	float tmin = fminf( t1, t2 );
 	float tmax = fmaxf( t1, t2 );
 
-	t1 = ( bounds[1] - origY ) * invDirY;
-	t2 = ( bounds[4] - origY ) * invDirY;
+	t1	 = ( bounds[1] - origY ) * invDirY;
+	t2	 = ( bounds[4] - origY ) * invDirY;
 	tmin = fmaxf( tmin, fminf( t1, t2 ) );
 	tmax = fminf( tmax, fmaxf( t1, t2 ) );
 
-	t1 = ( bounds[2] - origZ ) * invDirZ;
-	t2 = ( bounds[5] - origZ ) * invDirZ;
+	t1	 = ( bounds[2] - origZ ) * invDirZ;
+	t2	 = ( bounds[5] - origZ ) * invDirZ;
 	tmin = fmaxf( tmin, fminf( t1, t2 ) );
 	tmax = fminf( tmax, fmaxf( t1, t2 ) );
 
@@ -46,9 +45,8 @@ Möller-Trumbore intersection, returns t (or -1 on miss)
 __device__ __forceinline__ float IntersectTriangle_Simple(
 	float origX, float origY, float origZ,
 	float dirX, float dirY, float dirZ,
-	const ptVertex_t *vertices,
-	const ptTriangle_t &tri
-) {
+	const ptVertex_t   *vertices,
+	const ptTriangle_t &tri ) {
 	const float *v0 = vertices[tri.vertexIndices[0]].position;
 	const float *v1 = vertices[tri.vertexIndices[1]].position;
 	const float *v2 = vertices[tri.vertexIndices[2]].position;
@@ -61,17 +59,23 @@ __device__ __forceinline__ float IntersectTriangle_Simple(
 	cross3( d, e2, h );
 	float a = dot3( e1, h );
 
-	if ( fabsf( a ) < 1e-7f ) return -1.0f;
+	if ( fabsf( a ) < 1e-7f ) {
+		return -1.0f;
+	}
 
-	float f = 1.0f / a;
+	float f	   = 1.0f / a;
 	float s[3] = { origX - v0[0], origY - v0[1], origZ - v0[2] };
-	float u = f * dot3( s, h );
-	if ( u < 0.0f || u > 1.0f ) return -1.0f;
+	float u	   = f * dot3( s, h );
+	if ( u < 0.0f || u > 1.0f ) {
+		return -1.0f;
+	}
 
 	float q[3];
 	cross3( s, e1, q );
 	float v = f * dot3( d, q );
-	if ( v < 0.0f || u + v > 1.0f ) return -1.0f;
+	if ( v < 0.0f || u + v > 1.0f ) {
+		return -1.0f;
+	}
 
 	float t = f * dot3( e2, q );
 	return ( t > 1e-4f ) ? t : -1.0f;
@@ -84,17 +88,16 @@ Simple BVH debug visualization — random color per triangle.
 ========================
 */
 __global__ void TriangleDrawKernel(
-	const ptVertex_t *vertices,
-	const ptTriangle_t *triangles,
-	const ptBVHNode_t *bvhNodes,
-	const int *triIndices,
-	const ptMaterial_t *materials,
-	const cudaTexture_t *textures,
-	const ptLight_t *lights,
-	int numLights,
-	float *framebuffer,
-	const ptRenderParams_t params
-) {
+	const ptVertex_t	  *vertices,
+	const ptTriangle_t	  *triangles,
+	const ptBVHNode_t	  *bvhNodes,
+	const int			  *triIndices,
+	const ptMaterial_t	  *materials,
+	const cudaTexture_t	  *textures,
+	const ptLight_t		  *lights,
+	int					   numLights,
+	float				  *framebuffer,
+	const ptRenderParams_t params ) {
 	PT_UNPACK_RENDER_PARAMS( params );
 	int x = blockIdx.x * blockDim.x + threadIdx.x;
 	int y = blockIdx.y * blockDim.y + threadIdx.y;
@@ -109,7 +112,7 @@ __global__ void TriangleDrawKernel(
 	float halfTanX = tanf( fov * 0.5f * 3.14159265f / 180.0f );
 	float halfTanY = tanf( fovY * 0.5f * 3.14159265f / 180.0f );
 
-	float u = ( 2.0f * ( (float)x + 0.5f ) / (float)width  - 1.0f ) * halfTanX;
+	float u = ( 2.0f * ( (float)x + 0.5f ) / (float)width - 1.0f ) * halfTanX;
 	float v = ( 2.0f * ( (float)y + 0.5f ) / (float)height - 1.0f ) * halfTanY;
 
 	float dirX = cameraForward[0] + u * cameraRight[0] + v * cameraUp[0];
@@ -130,14 +133,14 @@ __global__ void TriangleDrawKernel(
 	float invDirZ = 1.0f / ( fabsf( dirZ ) > 1e-8f ? dirZ : copysignf( 1e-8f, dirZ ) );
 
 	// BVH traversal — find nearest triangle
-	float nearestT = 1e30f;
-	int hitTriIdx = -1;
+	float nearestT	= 1e30f;
+	int	  hitTriIdx = -1;
 
 	for ( int nodeIdx = 0; nodeIdx >= 0; ) {
 		const ptBVHNode_t &node = bvhNodes[nodeIdx];
 
 		if ( !IntersectAABB_Simple( origX, origY, origZ, invDirX, invDirY, invDirZ,
-								  node.bounds, nearestT ) ) {
+									node.bounds, nearestT ) ) {
 			nodeIdx = node.escapeIndex;
 			continue;
 		}
@@ -145,12 +148,12 @@ __global__ void TriangleDrawKernel(
 		if ( node.leftChild == -1 ) {
 			// leaf node
 			for ( int i = 0; i < node.primitiveCount; i++ ) {
-				int triIdx = triIndices[node.firstPrimitive + i];
-				float t = IntersectTriangle_Simple( origX, origY, origZ,
-												   dirX, dirY, dirZ,
-												   vertices, triangles[triIdx] );
+				int	  triIdx = triIndices[node.firstPrimitive + i];
+				float t		 = IntersectTriangle_Simple( origX, origY, origZ,
+														 dirX, dirY, dirZ,
+														 vertices, triangles[triIdx] );
 				if ( t > 0.0f && t < nearestT ) {
-					nearestT = t;
+					nearestT  = t;
 					hitTriIdx = triIdx;
 				}
 			}
@@ -165,9 +168,9 @@ __global__ void TriangleDrawKernel(
 
 	if ( hitTriIdx >= 0 ) {
 		unsigned int hash = cupt_hash( (unsigned int)hitTriIdx * 7919u + 1u );
-		r = float( ( hash >>  0 ) & 0xFF ) / 255.0f;
-		g = float( ( hash >>  8 ) & 0xFF ) / 255.0f;
-		b = float( ( hash >> 16 ) & 0xFF ) / 255.0f;
+		r				  = float( ( hash >> 0 ) & 0xFF ) / 255.0f;
+		g				  = float( ( hash >> 8 ) & 0xFF ) / 255.0f;
+		b				  = float( ( hash >> 16 ) & 0xFF ) / 255.0f;
 
 		r = r * 0.7f + 0.3f;
 		g = g * 0.7f + 0.3f;

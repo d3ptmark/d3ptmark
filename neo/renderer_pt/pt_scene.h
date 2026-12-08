@@ -4,6 +4,7 @@
 #include "idlib/containers/List.h"
 #include "idlib/containers/HashIndex.h"
 #include "renderer_pt/pt_material_cache.h"
+#include "renderer_pt/pt_motion_cache.h"
 #include "renderer_pt/pt_types.h"
 
 class idMaterial;
@@ -14,7 +15,7 @@ struct viewLight_s;
 // FNV-1a over 32 bit words
 static ID_INLINE unsigned int PT_HashWords( unsigned int h, const void *data, size_t bytes ) {
 	const unsigned int *w = (const unsigned int *)data;
-	const size_t n = bytes / sizeof( unsigned int );
+	const size_t		n = bytes / sizeof( unsigned int );
 	for ( size_t i = 0; i < n; i++ ) {
 		h = ( h ^ w[i] ) * 16777619u;
 	}
@@ -35,10 +36,10 @@ static ID_INLINE float PT_SrgbToLinear( float c ) {
 }
 
 typedef struct {
-	int	index;	// slot in idPathTracerScene::Textures()
-	int	width;
-	int	height;
-	unsigned char *	rgba;			// width * height * 4 bytes, owned by the scene
+	int			   index; // slot in idPathTracerScene::Textures()
+	int			   width;
+	int			   height;
+	unsigned char *rgba; // width * height * 4 bytes, owned by the scene
 } ptTextureUpload_t;
 
 /*
@@ -58,93 +59,117 @@ typedef struct {
 */
 class idPathTracerScene {
 public:
-							idPathTracerScene();
-							~idPathTracerScene();
+	idPathTracerScene();
+	~idPathTracerScene();
 
 	// drops all cached materials/textures, e.g. after a backend change
-	void					Clear();
-	void					InvalidateMaterials();
+	void Clear();
+	void InvalidateMaterials();
 
-	void					BeginFrame();
-	void					AddDrawSurface( const struct drawSurf_s *surf );
-	void					AddViewLight( const struct viewLight_s *vLight, bool physical = false );
+	// Rotates geometry history per scene build, not per successful backend render.
+	// Callers must invalidate render history after failed/skipped builds or snapshot reuse.
+	void BeginFrame();
+	void AddDrawSurface( const struct drawSurf_s *surf );
+	void AddViewLight( const struct viewLight_s *vLight, bool physical = false );
 #ifdef PT_PHYSICAL
-	void					AddPhysicalLights( const struct viewDef_s *view );
+	void AddPhysicalLights( const struct viewDef_s *view );
 #endif
-	void					EndFrame();
+	void EndFrame();
 
-	const idList<ptVertex_t> &		Vertices() const { return vertices; }
-	const idList<ptTriangle_t> &	Triangles() const { return triangles; }
-	const idList<ptMaterial_t> &	Materials() const { return materials; }
-	const idList<ptLight_t> &		Lights() const { return lights; }
-	const idList<ptTextureInfo_t> &	Textures() const { return textures; }
+	const idList<ptVertex_t> &Vertices() const { return vertices; }
+
+	const idList<ptTriangle_t> &Triangles() const { return triangles; }
+
+	const idList<ptMaterial_t> &Materials() const { return materials; }
+
+	const idList<ptLight_t> &Lights() const { return lights; }
+
+	const idList<ptTextureInfo_t> &Textures() const { return textures; }
 
 	// textures read back since the last ReleasePendingTextures()
-	const idList<ptTextureUpload_t> & PendingTextures() const { return pendingTextures; }
-	void					ReleasePendingTextures();
+	const idList<ptTextureUpload_t> &PendingTextures() const { return pendingTextures; }
+
+	void ReleasePendingTextures();
 
 	// bumped whenever cached textures are flushed; backends must drop their copies
-	int						TextureGeneration() const { return textureGeneration; }
+	int TextureGeneration() const { return textureGeneration; }
 
 	// hash of vertex positions, light parameters and material values; changes
 	// with any animation (skinned meshes, time driven shader registers, ...)
-	unsigned int			ContentHash() const { return contentHash; }
+	unsigned int ContentHash() const { return contentHash; }
 
 	// hash of the scene structure only: triangle, light, material and texture
 	// counts and the texture generation; changes when things appear or vanish
-	unsigned int			StructureHash() const { return structureHash; }
+	unsigned int StructureHash() const { return structureHash; }
+
+	// Scene-build serial, advanced by BeginFrame and Clear, never reset by Clear.
+	// Saturates instead of wrapping; live render history then fails continuity.
+	unsigned int MotionFrame() const { return motionFrame; }
 
 	// scene bounds (min xyz, max xyz) of all triangles
-	const float *			Bounds() const { return bounds; }
+	const float *Bounds() const { return bounds; }
 
 private:
-	int						GetOrAddMaterial( const idMaterial *material, const float *shaderRegisters );
-	void					BuildMaterial( ptMaterial_t &mat, idVec3 &emission, const idMaterial *material, const float *shaderRegisters );
-	int						AddTexture( const idImage *image );
-	void					FlushMaterialsAndTextures();
-	void					AddDefaultMaterial();
+	int	 GetOrAddMaterial( const idMaterial *material, const float *shaderRegisters );
+	void BuildMaterial( ptMaterial_t &mat, idVec3 &emission, const idMaterial *material, const float *shaderRegisters );
+	int	 AddTexture( const idImage *image );
+	void FlushMaterialsAndTextures();
+	void AddDefaultMaterial();
 
 	// triFlags: PT_TRI_WEAPON / PT_TRI_NO_OCCLUDE from the entity, material derived flags are added
-	void					AddTriangles( const idDrawVert *verts, int numVerts, const int *indexes, int numIndexes,
-										  int materialIndex, const float *modelMatrix, int triFlags );
-	bool					AddEmissiveAreaLight( const ptVertex_t &v0, const ptVertex_t &v1, const ptVertex_t &v2,
-												  int materialIndex, int triangleIndex );
+	void AddTriangles( const idDrawVert *verts, int numVerts, const int *indexes, int numIndexes,
+					   int materialIndex, const float *modelMatrix, int triFlags );
+	bool AddEmissiveAreaLight( const ptVertex_t &v0, const ptVertex_t &v1, const ptVertex_t &v2,
+							   int materialIndex, int triangleIndex );
 	// a non-NULL lightProject selects the GL style box falloff (light image * falloff image)
-	void					AddLight( const idVec3 &position, const idVec3 &color, float intensity, int type,
-									  float lightRadius, const float *lightProject, int projTexIndex, int falloffTexIndex,
-									  const float *lightRadiusXYZ, const float *textureTransform, int textureAddress );
-	void					AddSpotLight( const idVec3 &position, const idVec3 &direction, const idVec3 &color,
-										  float intensity, float coneAngle, float coneFalloff, float lightRadius,
-										  const float *lightProject, int projTexIndex, int falloffTexIndex,
-										  const float *rightAxis, const float *upAxis, const float *textureTransform,
-										  int textureAddress );
+	void AddLight( const idVec3 &position, const idVec3 &color, float intensity, int type,
+				   float lightRadius, const float *lightProject, int projTexIndex, int falloffTexIndex,
+				   const float *lightRadiusXYZ, const float *textureTransform, int textureAddress );
+	void AddSpotLight( const idVec3 &position, const idVec3 &direction, const idVec3 &color,
+					   float intensity, float coneAngle, float coneFalloff, float lightRadius,
+					   const float *lightProject, int projTexIndex, int falloffTexIndex,
+					   const float *rightAxis, const float *upAxis, const float *textureTransform,
+					   int textureAddress );
 
 	// per view
-	idList<ptVertex_t>		vertices;
-	idList<ptTriangle_t>	triangles;
-	idList<ptLight_t>		lights;
-	idList<ptLight_t>		areaLights;		// emissive triangles, appended after real lights in EndFrame
-	idList<int>				areaLightTris;	// triangle of each areaLights entry
-	int						areaLightOverflow;
-	bool					warnedAreaLightBudget;
-	float					bounds[6];
-	unsigned int			contentHash;
-	unsigned int			structureHash;
-	int						frameCount;
+	idList<ptVertex_t>	 vertices;
+	idList<ptTriangle_t> triangles;
+	idList<ptLight_t>	 lights;
+	idList<ptLight_t>	 areaLights;	// emissive triangles, appended after real lights in EndFrame
+	idList<int>			 areaLightTris; // triangle of each areaLights entry
+	int					 areaLightOverflow;
+	bool				 warnedAreaLightBudget;
+	float				 bounds[6];
+	unsigned int		 contentHash;
+	unsigned int		 structureHash;
+	unsigned int		 motionFrame;
+	int					 frameCount;
 
 	// cached across views
-	idList<ptMaterial_t>		materials;
-	idList<idVec3>				materialEmission;
-	idPathTracerMaterialCache	materialCache;
+	idList<ptMaterial_t>	  materials;
+	idList<idVec3>			  materialEmission;
+	idPathTracerMaterialCache materialCache;
+	idPathTracerMotionCache	  motionCache;
 
-	idList<ptTextureInfo_t>		textures;
-	idList<const idImage *>		texturePtrs;
-	idList<unsigned int>		textureNameHashes;
-	idList<int>					textureGLNames;
-	idHashIndex					textureHash;
-	idList<ptTextureUpload_t>	pendingTextures;
-	int							textureGeneration;
-	bool						needTextureFlush;
+	struct motionRange_t {
+		int	 slot;
+		int	 vertexBase;
+		int	 numVerts;
+		int	 triangleBase;
+		int	 triangleEnd;
+		bool allowMotion;
+	};
+
+	idList<motionRange_t> motionRanges;
+
+	idList<ptTextureInfo_t>	  textures;
+	idList<const idImage *>	  texturePtrs;
+	idList<unsigned int>	  textureNameHashes;
+	idList<int>				  textureGLNames;
+	idHashIndex				  textureHash;
+	idList<ptTextureUpload_t> pendingTextures;
+	int						  textureGeneration;
+	bool					  needTextureFlush;
 };
 
 #endif /* !__PT_SCENE_H__ */

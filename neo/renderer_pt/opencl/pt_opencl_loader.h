@@ -56,34 +56,34 @@ PT_CL_FUNCTIONS( PT_CL_DECLARE_POINTER )
 bool PT_CL_Load();
 
 #ifndef PT_OPENCL_LOADER_IMPLEMENTATION
-#define clGetPlatformIDs			pt_clGetPlatformIDs
-#define clGetPlatformInfo			pt_clGetPlatformInfo
-#define clGetDeviceIDs				pt_clGetDeviceIDs
-#define clGetDeviceInfo				pt_clGetDeviceInfo
-#define clCreateContext				pt_clCreateContext
-#define clReleaseContext			pt_clReleaseContext
-#define clCreateCommandQueue		pt_clCreateCommandQueue
-#define clReleaseCommandQueue		pt_clReleaseCommandQueue
-#define clCreateBuffer				pt_clCreateBuffer
-#define clReleaseMemObject			pt_clReleaseMemObject
-#define clCreateProgramWithSource	pt_clCreateProgramWithSource
-#define clCreateProgramWithBinary	pt_clCreateProgramWithBinary
-#define clBuildProgram				pt_clBuildProgram
-#define clGetProgramBuildInfo		pt_clGetProgramBuildInfo
-#define clGetProgramInfo			pt_clGetProgramInfo
-#define clReleaseProgram			pt_clReleaseProgram
-#define clCreateKernel				pt_clCreateKernel
-#define clReleaseKernel				pt_clReleaseKernel
-#define clSetKernelArg				pt_clSetKernelArg
-#define clGetKernelWorkGroupInfo	pt_clGetKernelWorkGroupInfo
-#define clEnqueueNDRangeKernel		pt_clEnqueueNDRangeKernel
-#define clEnqueueFillBuffer			pt_clEnqueueFillBuffer
-#define clEnqueueCopyBuffer			pt_clEnqueueCopyBuffer
-#define clEnqueueReadBuffer			pt_clEnqueueReadBuffer
-#define clEnqueueWriteBuffer		pt_clEnqueueWriteBuffer
-#define clFinish					pt_clFinish
-#define clGetEventProfilingInfo		pt_clGetEventProfilingInfo
-#define clReleaseEvent				pt_clReleaseEvent
+#define clGetPlatformIDs pt_clGetPlatformIDs
+#define clGetPlatformInfo pt_clGetPlatformInfo
+#define clGetDeviceIDs pt_clGetDeviceIDs
+#define clGetDeviceInfo pt_clGetDeviceInfo
+#define clCreateContext pt_clCreateContext
+#define clReleaseContext pt_clReleaseContext
+#define clCreateCommandQueue pt_clCreateCommandQueue
+#define clReleaseCommandQueue pt_clReleaseCommandQueue
+#define clCreateBuffer pt_clCreateBuffer
+#define clReleaseMemObject pt_clReleaseMemObject
+#define clCreateProgramWithSource pt_clCreateProgramWithSource
+#define clCreateProgramWithBinary pt_clCreateProgramWithBinary
+#define clBuildProgram pt_clBuildProgram
+#define clGetProgramBuildInfo pt_clGetProgramBuildInfo
+#define clGetProgramInfo pt_clGetProgramInfo
+#define clReleaseProgram pt_clReleaseProgram
+#define clCreateKernel pt_clCreateKernel
+#define clReleaseKernel pt_clReleaseKernel
+#define clSetKernelArg pt_clSetKernelArg
+#define clGetKernelWorkGroupInfo pt_clGetKernelWorkGroupInfo
+#define clEnqueueNDRangeKernel pt_clEnqueueNDRangeKernel
+#define clEnqueueFillBuffer pt_clEnqueueFillBuffer
+#define clEnqueueCopyBuffer pt_clEnqueueCopyBuffer
+#define clEnqueueReadBuffer pt_clEnqueueReadBuffer
+#define clEnqueueWriteBuffer pt_clEnqueueWriteBuffer
+#define clFinish pt_clFinish
+#define clGetEventProfilingInfo pt_clGetEventProfilingInfo
+#define clReleaseEvent pt_clReleaseEvent
 #endif
 
 #endif /* !__PT_OPENCL_LOADER_H__ */

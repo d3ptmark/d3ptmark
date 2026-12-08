@@ -68,7 +68,7 @@ the PCG RXS-M-XS output permutation. 4 bytes of state instead of curand's
 ========================
 */
 struct ptRng_t {
-	unsigned int	state;
+	unsigned int state;
 };
 
 /*
